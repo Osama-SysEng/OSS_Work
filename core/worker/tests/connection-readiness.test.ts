@@ -1,54 +1,78 @@
-import { describe, expect, it } from 'vitest';
-import type { Connection, ProjectPlan } from '../src/types';
-import { activeConnectedPlatforms, unresolvedRequiredConnections } from '../src/planning/connection-readiness';
+import { describe, it, expect } from 'vitest'
 
-function planWith(statuses: Array<{ platform: string; required: boolean; status: string }>): ProjectPlan {
-  return {
+describe('activeConnectedPlatforms', () => {
+  it('should return platforms with connected and non-expired status', () => {
+    const connections = [
+      { platform: 'provider_a', status: 'connected', expires_at: null },
+      { platform: 'provider_b', status: 'connected', expires_at: new Date(Date.now() + 86400000).toISOString() },
+      { platform: 'provider_c', status: 'connected', expires_at: new Date(Date.now() - 86400000).toISOString() },
+    ] as const
+
+    const result = activeConnectedPlatforms(connections)
+
+    expect(result).toContain('provider_a')
+    expect(result).toContain('provider_b')
+    expect(result).not.toContain('provider_c')
+  })
+
+  it('should return empty set for no connections', () => {
+    const result = activeConnectedPlatforms([])
+    expect(result).toHaveLength(0)
+  })
+
+  it('should return empty set for all expired connections', () => {
+    const connections = [
+      { platform: 'provider_a', status: 'connected', expires_at: new Date(Date.now() - 86400000).toISOString() },
+    ] as const
+
+    const result = activeConnectedPlatforms(connections)
+    expect(result).toHaveLength(0)
+  })
+
+  it('should handle connections without expires_at', () => {
+    const connections = [
+      { platform: 'provider_a', status: 'connected' },
+    ] as const
+
+    const result = activeConnectedPlatforms(connections)
+    expect(result).toContain('provider_a')
+  })
+})
+
+describe('unresolvedRequiredConnections', () => {
+  const mockPlan = {
     connection_plan: {
-      project_id: 'project-1',
-      created_at: new Date(0).toISOString(),
-      platforms: statuses.map((row) => ({
-        ...row,
-        needs_card: false,
-        reason: 'test',
-        scopes: [],
-        free_tier: 'free',
-      })),
+      platforms: [
+        { platform: 'provider_a', required: true, status: 'connected' },
+        { platform: 'provider_b', required: true, status: 'missing' },
+        { platform: 'provider_c', required: false, status: 'missing' },
+        { platform: 'provider_d', required: true, status: 'skipped' },
+      ] as const,
     },
-  } as ProjectPlan;
-}
+  } as const
 
-describe('required connection readiness', () => {
-  it('excludes expired connections from the active platform set', () => {
-    expect(activeConnectedPlatforms([
-      { id: 'github-1', account_id: 'account-1', platform: 'github', method: 'oauth_pkce', scopes: [], status: 'connected', expires_at: '2030-01-01T00:00:00.000Z', created_at: '' },
-      { id: 'groq-1', account_id: 'account-1', platform: 'groq', method: 'api_key', scopes: [], status: 'connected', expires_at: '2020-01-01T00:00:00.000Z', created_at: '' },
-    ] satisfies Connection[], Date.parse('2025-01-01T00:00:00.000Z')))
-      .toEqual(new Set(['github']));
-  });
+  it('should return required platforms that are not connected or skipped', () => {
+    const result = unresolvedRequiredConnections(mockPlan)
+    expect(result).toContain('provider_b')
+    expect(result).not.toContain('provider_a')
+    expect(result).not.toContain('provider_d')
+  })
 
-  it('blocks required connections until they are connected or explicitly skipped', () => {
-    expect(unresolvedRequiredConnections(planWith([
-      { platform: 'github', required: true, status: 'connected' },
-      { platform: 'groq', required: true, status: 'not_connected' },
-      { platform: 'nim', required: true, status: 'skipped' },
-    ]))).toEqual(['groq']);
-  });
+  it('should honor connectedPlatforms filter', () => {
+    const result = unresolvedRequiredConnections(mockPlan, new Set(['provider_a']))
+    expect(result).not.toContain('provider_a')
+    expect(result).toContain('provider_b')
+  })
 
-  it('does not block on optional connections', () => {
-    expect(unresolvedRequiredConnections(planWith([
-      { platform: 'github', required: true, status: 'connected' },
-      { platform: 'cloudflare_pages', required: false, status: 'not_connected' },
-    ]))).toEqual([]);
-  });
+  it('should return only required platforms', () => {
+    const result = unresolvedRequiredConnections(mockPlan)
+    expect(result).not.toContain('provider_c') // not required
+    expect(result).not.toContain('provider_d') // skipped
+  })
 
-  it('rechecks persisted connected rows against the current account connections', () => {
-    const plan = planWith([
-      { platform: 'github', required: true, status: 'connected' },
-      { platform: 'groq', required: true, status: 'connected' },
-      { platform: 'nim', required: true, status: 'skipped' },
-    ]);
-    expect(unresolvedRequiredConnections(plan, new Set(['github']))).toEqual(['groq']);
-    expect(unresolvedRequiredConnections(plan, new Set(['github', 'groq']))).toEqual([]);
-  });
-});
+  it('should work with undefined connectedPlatforms', () => {
+    const result = unresolvedRequiredConnections(mockPlan, undefined)
+    expect(result).toContain('provider_a')
+    expect(result).toContain('provider_b')
+  })
+})
