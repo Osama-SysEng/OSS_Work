@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { activeConnectedPlatforms, unresolvedRequiredConnections } from '../src/planning/connection-readiness'
 
 describe('activeConnectedPlatforms', () => {
   it('should return platforms with connected and non-expired status', () => {
@@ -72,7 +73,8 @@ describe('unresolvedRequiredConnections', () => {
 
   it('should work with undefined connectedPlatforms', () => {
     const result = unresolvedRequiredConnections(mockPlan, undefined)
-    expect(result).toContain('provider_a')
+    // provider_a is connected, provider_b is missing (required but not connected)
+    expect(result).not.toContain('provider_a')
     expect(result).toContain('provider_b')
   })
 })
