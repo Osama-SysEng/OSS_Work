@@ -36,6 +36,7 @@ export async function buildSafeExecutionContext(
   const connections = await accountStub.getConnections(project.account_id) as Connection[];
   const byPlatform = new Map(connections.map((connection) => [connection.platform, connection]));
   const activePlatforms = activeConnectedPlatforms(connections);
+
   const platforms = plan.connection_plan.platforms.map((row) => {
     const connection = byPlatform.get(row.platform);
     const live = activePlatforms.has(row.platform);
@@ -58,7 +59,7 @@ export async function buildSafeExecutionContext(
       return {
         platform: row.platform,
         required: row.required,
-        status: expired ? 'expired' as const : 'missing' as const,
+        status: expired ? 'expired' : 'missing' as const,
         execution_path: 'unavailable' as const,
         scopes: [],
         reason: expired ? 'Connection has expired.' : 'No active account connection is available.',
@@ -79,15 +80,19 @@ export async function buildSafeExecutionContext(
     };
   });
 
-  const missingCapabilities = platforms
+  const missing_capabilities = platforms
     .filter((platform) => platform.required && platform.status !== 'connected' && platform.status !== 'skipped')
     .map((platform) => `${platform.platform}: ${platform.reason}`);
+
+  const selected_fallbacks = platforms
+    .filter((platform) => platform.status === 'skipped')
+    .map((platform) => platform.platform);
 
   return {
     project_id: projectId,
     task_type: taskType,
     platforms,
-    selected_fallbacks: platforms.filter((platform) => platform.status === 'skipped').map((platform) => platform.platform),
-    missing_capabilities: missingCapabilities,
+    selected_fallbacks,
+    missing_capabilities,
   };
 }
