@@ -1,0 +1,36 @@
+# Ignore node_modules
+node_modules/
+
+# Ignore dist and build outputs
+dist/
+build/
+
+# Ignore coverage
+coverage/
+
+# Ignore .desloppify
+.desloppify/
+
+# Ignore .wrangler
+.wrangler/
+
+# Ignore OS work folders
+.oss-work/
+runners/.work/
+
+# Ignore test output files
+test-output.txt
+test-results.txt
+
+# Ignore npm lock files (optional)
+# package-lock.json
+
+# Ignore environment variables
+.env
+
+# Ignore IDE files
+.vscode/
+.idea/
+
+# Ignore gitignore whole world
+!/.gitignore
