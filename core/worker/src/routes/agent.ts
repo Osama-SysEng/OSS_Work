@@ -68,6 +68,9 @@ agentRoutes.post('/browser-task', async (c) => {
   };
 
   const accountStub = c.env.ACCOUNT_DO.get(c.env.ACCOUNT_DO.idFromName(session.accountId));
+  if (typeof accountStub.dispatchBrowserTask !== 'function') {
+    return c.json({ error: 'Browser task dispatch is unavailable on this worker' }, 503);
+  }
   const connected = await accountStub.dispatchBrowserTask(session.accountId, task);
   if (!connected) return c.json({ error: 'Local agent is not connected' }, 503);
 
@@ -82,6 +85,9 @@ agentRoutes.get('/browser-task/:taskId', async (c) => {
   if (!taskIdPattern.test(taskId)) return c.json({ error: 'Invalid task id' }, 400);
 
   const accountStub = c.env.ACCOUNT_DO.get(c.env.ACCOUNT_DO.idFromName(session.accountId));
+  if (typeof accountStub.getBrowserTask !== 'function') {
+    return c.json({ error: 'Browser task lookup is unavailable on this worker' }, 503);
+  }
   const task = await accountStub.getBrowserTask(session.accountId, taskId);
   if (!task) return c.json({ error: 'Task not found' }, 404);
   return c.json(task);

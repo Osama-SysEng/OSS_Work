@@ -108,6 +108,19 @@ describe('agent browser-task endpoint', () => {
     expect(await res.text()).toContain('not connected');
   });
 
+  it('returns 503 when this worker does not expose browser task dispatch', async () => {
+    const { env } = makeEnv();
+    const incompleteEnv = {
+      ...env,
+      ACCOUNT_DO: { idFromName: () => 'account', get: () => ({}) },
+    } as unknown as Env;
+    const res = await post(incompleteEnv, {
+      platform: 'example', goal: 'Open',
+      actions: [{ action_type: 'navigate', url: 'https://example.com/' }],
+    });
+    expect(res.status).toBe(503);
+  });
+
   it.each([
     ['unsupported action', { platform: 'example', goal: 'x', actions: [{ action_type: 'eval', selector: '#a' }] }],
     ['non-http navigation', { platform: 'example', goal: 'x', actions: [{ action_type: 'navigate', url: 'file:///etc/passwd' }] }],
