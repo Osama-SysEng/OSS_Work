@@ -507,7 +507,7 @@ export class ModelRouter {
 
   private getSystemPrompt(params: RouteParams): string {
     const base = `You are an expert ${params.taskType} agent in an automated software factory.`;
-    const lang = params.language === 'ar' ? 'Respond in Arabic.' : 'Respond in English.';
+    const lang = 'Reply in the same language as the latest user message, including languages other than English and Arabic, unless asked otherwise. Preserve Unicode, right-to-left text, and code accurately.';
     const format = params.outputFormat === 'json' ? 'Output valid JSON only.' : '';
     return `${base} ${lang} ${format}`.trim();
   }

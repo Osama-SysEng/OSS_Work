@@ -78,9 +78,9 @@ const KEYWORD_GROUPS = {
   deployment: ['deploy', 'cloudflare', 'vercel', 'netlify', 'aws', 'render', 'server', 'host'],
   success: ['success', 'must', 'so that', 'acceptance', 'should work', 'goal is'],
   data: ['csv', 'xlsx', 'json', 'database', 'dump', 'dataset', 'spreadsheet'],
-  outOfScope: ['exclude', 'out of scope', 'without', 'not included', 'no payments', '┘ä╪º ┘è╪┤┘à┘ä'],
+  outOfScope: ['exclude', 'out of scope', 'without', 'not included', 'no payments', 'لا يشمل'],
   auth: ['login', 'auth', 'account', 'admin', 'customer', 'role', 'permission'],
-  languages: ['arabic', 'english', 'bilingual', '╪╣╪▒╪¿┘è', '╪Ñ┘å╪¼┘ä┘è╪▓┘è', 'rtl', 'ltr'],
+  languages: ['arabic', 'english', 'bilingual', 'عربي', 'إنجليزي', 'rtl', 'ltr'],
 };
 
 function containsAny(text: string, words: string[]): boolean {
@@ -141,8 +141,8 @@ function hasNegatedTopic(text: string, topic: string): boolean {
 
 function detectLanguages(text: string): string[] {
   const found: string[] = [];
-  if (containsAny(text, ['arabic', '╪╣╪▒╪¿┘è', 'rtl'])) found.push('ar');
-  if (containsAny(text, ['english', '╪Ñ┘å╪¼┘ä┘è╪▓┘è', 'ltr'])) found.push('en');
+  if (containsAny(text, ['arabic', 'عربي', 'rtl'])) found.push('ar');
+  if (containsAny(text, ['english', 'إنجليزي', 'ltr'])) found.push('en');
   return found;
 }
 
@@ -189,123 +189,123 @@ const QUESTION_BANK: Record<string, IntakeQuestion> = {
   users: {
     id: 'q_users',
     field: 'users',
-    prompt_ar: '┘à┘å ╪º┘ä┘à╪│╪¬╪«╪»┘à┘ê┘å ╪º┘ä╪ú╪│╪º╪│┘è┘ê┘å╪ƒ',
+    prompt_ar: 'من المستخدمون الأساسيون؟',
     prompt_en: 'Who are the primary users?',
     options: [
-      { value: 'consumers', label_ar: '┘à╪│╪¬┘ç┘ä┘â┘ê┘å ╪ú┘ü╪▒╪º╪»', label_en: 'Consumers', recommended: true, reason: '╪ú╪│╪▒╪╣ ┘å╪╖╪º┘é ┘ä┘ä╪Ñ╪╖┘ä╪º┘é' },
-      { value: 'businesses', label_ar: '╪┤╪▒┘â╪º╪¬', label_en: 'Businesses', reason: '┘è╪¬╪╖┘ä╪¿ ╪╡┘ä╪º╪¡┘è╪º╪¬ ┘ê┘ü┘ê╪º╪¬┘è╪▒' },
-      { value: 'internal_team', label_ar: '┘ü╪▒┘è┘é ╪»╪º╪«┘ä┘è', label_en: 'Internal team', reason: '┘å╪╖╪º┘é ╪ú╪╡╪║╪▒ ┘ê╪ú╪│╪▒╪╣' },
+      { value: 'consumers', label_ar: 'مستهلكون أفراد', label_en: 'Consumers', recommended: true, reason: 'أسرع نطاق للإطلاق' },
+      { value: 'businesses', label_ar: 'شركات', label_en: 'Businesses', reason: 'يتطلب صلاحيات وفواتير' },
+      { value: 'internal_team', label_ar: 'فريق داخلي', label_en: 'Internal team', reason: 'نطاق أصغر وأسرع' },
     ],
   },
   features: {
     id: 'q_features',
     field: 'features',
-    prompt_ar: '┘à╪º ╪ú┘ç┘à ┘à┘è╪▓╪¬┘è┘å ┘ü┘è ╪º┘ä┘å╪│╪«╪⌐ ╪º┘ä╪ú┘ê┘ä┘ë╪ƒ',
+    prompt_ar: 'ما أهم ميزتين في النسخة الأولى؟',
     prompt_en: 'What are the two most important features for v1?',
     options: [
-      { value: 'browse,contact', label_ar: '╪¬╪╡┘ü╪¡ ┘ê╪¬┘ê╪º╪╡┘ä', label_en: 'Browse and contact', recommended: true, reason: '╪ú┘é┘ä ┘å╪╖╪º┘é ┘é╪º╪¿┘ä ┘ä┘ä╪Ñ╪╖┘ä╪º┘é' },
-      { value: 'browse,ordering', label_ar: '╪¬╪╡┘ü╪¡ ┘ê╪╖┘ä╪¿', label_en: 'Browse and ordering', reason: '┘è╪¬╪╖┘ä╪¿ ╪│┘ä╪⌐ ┘ê╪»┘ü╪╣' },
-      { value: 'dashboard,reports', label_ar: '┘ä┘ê╪¡╪⌐ ┘ê╪¬┘é╪º╪▒┘è╪▒', label_en: 'Dashboard and reports', reason: '┘à┘å╪º╪│╪¿ ┘ä┘ä╪ú╪»┘ê╪º╪¬ ╪º┘ä╪»╪º╪«┘ä┘è╪⌐' },
+      { value: 'browse,contact', label_ar: 'تصفح وتواصل', label_en: 'Browse and contact', recommended: true, reason: 'أقل نطاق قابل للإطلاق' },
+      { value: 'browse,ordering', label_ar: 'تصفح وطلب', label_en: 'Browse and ordering', reason: 'يتطلب سلة ودفع' },
+      { value: 'dashboard,reports', label_ar: 'لوحة وتقارير', label_en: 'Dashboard and reports', reason: 'مناسب للأدوات الداخلية' },
     ],
   },
   out_of_scope: {
     id: 'q_out_of_scope',
     field: 'out_of_scope',
-    prompt_ar: '┘à╪º ╪º┘ä╪░┘è ┘ä╪º ┘è╪»╪«┘ä ┘ü┘è ╪º┘ä┘å╪│╪«╪⌐ ╪º┘ä╪ú┘ê┘ä┘ë╪ƒ',
+    prompt_ar: 'ما الذي لا يدخل في النسخة الأولى؟',
     prompt_en: 'What is explicitly out of scope for v1?',
     options: [
-      { value: 'payments', label_ar: '╪º┘ä┘à╪»┘ü┘ê╪╣╪º╪¬', label_en: 'Payments', recommended: true, reason: '┘è┘é┘ä┘ä ╪º┘ä╪¬╪╣┘é┘è╪» ┘ê╪º┘ä╪º┘à╪¬╪½╪º┘ä' },
-      { value: 'mobile_app', label_ar: '╪¬╪╖╪¿┘è┘é ╪º┘ä╪¼┘ê╪º┘ä', label_en: 'Mobile app', reason: '┘è┘à┘â┘å ╪¬╪ú╪¼┘è┘ä┘ç' },
-      { value: 'none', label_ar: '┘ä╪º ╪┤┘è╪í ┘à╪¡╪»╪»', label_en: 'Nothing yet', reason: '╪│┘å╪│╪¼┘ä ╪º┘ü╪¬╪▒╪º╪╢╪º┘ï' },
+      { value: 'payments', label_ar: 'المدفوعات', label_en: 'Payments', recommended: true, reason: 'يقلل التعقيد والامتثال' },
+      { value: 'mobile_app', label_ar: 'تطبيق الجوال', label_en: 'Mobile app', reason: 'يمكن تأجيله' },
+      { value: 'none', label_ar: 'لا شيء محدد', label_en: 'Nothing yet', reason: 'سنسجل افتراضاً' },
     ],
   },
   platform: {
     id: 'q_platform',
     field: 'platform',
-    prompt_ar: '┘à╪º ╪º┘ä┘à┘å╪╡╪⌐ ╪º┘ä┘à╪│╪¬┘ç╪»┘ü╪⌐╪ƒ',
+    prompt_ar: 'ما المنصة المستهدفة؟',
     prompt_en: 'Which platform should this target?',
     options: [
-      { value: 'web', label_ar: '┘ê┘è╪¿', label_en: 'Web', recommended: true, reason: '╪ú╪│╪▒╪╣ ╪Ñ╪╖┘ä╪º┘é ┘à╪¼╪º┘å┘è' },
-      { value: 'api', label_ar: 'API/╪«╪º╪»┘à', label_en: 'API/Backend', reason: '┘à┘å╪º╪│╪¿ ┘ä┘ä╪¬┘â╪º┘à┘ä╪º╪¬' },
-      { value: 'flutter', label_ar: '╪¬╪╖╪¿┘è┘é Flutter', label_en: 'Flutter app', reason: '┘è╪¬╪╖┘ä╪¿ ╪¿┘å╪º╪í┘ï ┘à┘å┘ü╪╡┘ä╪º┘ï' },
-      { value: 'automation', label_ar: '╪ú╪¬┘à╪¬╪⌐', label_en: 'Automation', reason: '┘à┘å╪º╪│╪¿ ┘ä┘ä┘à┘ç╪º┘à ╪º┘ä┘à╪¬┘â╪▒╪▒╪⌐' },
+      { value: 'web', label_ar: 'ويب', label_en: 'Web', recommended: true, reason: 'أسرع إطلاق مجاني' },
+      { value: 'api', label_ar: 'API/خادم', label_en: 'API/Backend', reason: 'مناسب للتكاملات' },
+      { value: 'flutter', label_ar: 'تطبيق Flutter', label_en: 'Flutter app', reason: 'يتطلب بناءً منفصلاً' },
+      { value: 'automation', label_ar: 'أتمتة', label_en: 'Automation', reason: 'مناسب للمهام المتكررة' },
     ],
   },
   data_sources: {
     id: 'q_data_sources',
     field: 'data_sources',
-    prompt_ar: '┘ç┘ä ╪│╪¬╪│╪¬╪«╪»┘à ╪¿┘è╪º┘å╪º╪¬ ┘à┘ê╪¼┘ê╪»╪⌐╪ƒ',
+    prompt_ar: 'هل ستستخدم بيانات موجودة؟',
     prompt_en: 'Will you use existing data?',
     options: [
-      { value: 'none', label_ar: '┘ä╪º ╪¿┘è╪º┘å╪º╪¬', label_en: 'No existing data', recommended: true, reason: '┘å╪¿╪»╪ú ╪¿┘é╪º╪╣╪»╪⌐ ╪¼╪»┘è╪»╪⌐' },
-      { value: 'csv_upload', label_ar: '╪▒┘ü╪╣ CSV', label_en: 'CSV upload', reason: '┘è╪¬╪╖┘ä╪¿ ╪¬┘å╪╕┘è┘ü╪º┘ï ┘ê╪¬╪¡┘é┘é╪º┘ï' },
-      { value: 'api_sync', label_ar: '┘à╪▓╪º┘à┘å╪⌐ API', label_en: 'API sync', reason: '┘è╪¬╪╖┘ä╪¿ ┘à┘ü╪º╪¬┘è╪¡ ┘ê╪¡╪»┘ê╪»' },
+      { value: 'none', label_ar: 'لا بيانات', label_en: 'No existing data', recommended: true, reason: 'نبدأ بقاعدة جديدة' },
+      { value: 'csv_upload', label_ar: 'رفع CSV', label_en: 'CSV upload', reason: 'يتطلب تنظيفاً وتحققاً' },
+      { value: 'api_sync', label_ar: 'مزامنة API', label_en: 'API sync', reason: 'يتطلب مفاتيح وحدود' },
     ],
   },
   auth_roles: {
     id: 'q_auth_roles',
     field: 'auth_roles',
-    prompt_ar: '┘à╪º ╪º┘ä╪ú╪»┘ê╪º╪▒ ┘ê╪º┘ä╪╡┘ä╪º╪¡┘è╪º╪¬ ╪º┘ä┘à╪╖┘ä┘ê╪¿╪⌐╪ƒ',
+    prompt_ar: 'ما الأدوار والصلاحيات المطلوبة؟',
     prompt_en: 'Which roles and permissions are required?',
     options: [
-      { value: 'none', label_ar: '╪¿╪»┘ê┘å ╪¬╪│╪¼┘è┘ä ╪»╪«┘ê┘ä', label_en: 'No login', recommended: true, reason: '╪ú┘é┘ä ┘à╪«╪º╪╖╪▒ ┘ê╪ú╪│╪▒╪╣' },
-      { value: 'user', label_ar: '┘à╪│╪¬╪«╪»┘à ┘à╪│╪¼┘ä', label_en: 'Registered user', reason: '┘è╪¬╪╖┘ä╪¿ ╪¡╪│╪º╪¿╪º┘ï ┘ê╪¼┘ä╪│╪º╪¬' },
-      { value: 'admin,user', label_ar: '┘à╪»┘è╪▒ ┘ê┘à╪│╪¬╪«╪»┘à', label_en: 'Admin and user', reason: '┘è╪¬╪╖┘ä╪¿ ╪╡┘ä╪º╪¡┘è╪º╪¬' },
+      { value: 'none', label_ar: 'بدون تسجيل دخول', label_en: 'No login', recommended: true, reason: 'أقل مخاطر وأسرع' },
+      { value: 'user', label_ar: 'مستخدم مسجل', label_en: 'Registered user', reason: 'يتطلب حساباً وجلسات' },
+      { value: 'admin,user', label_ar: 'مدير ومستخدم', label_en: 'Admin and user', reason: 'يتطلب صلاحيات' },
     ],
   },
   design_preferences: {
     id: 'q_design',
     field: 'design_preferences',
-    prompt_ar: '┘à╪º ╪º┘ä╪ú╪│┘ä┘ê╪¿ ╪º┘ä╪¿╪╡╪▒┘è ╪º┘ä┘à┘ü╪╢┘ä╪ƒ',
+    prompt_ar: 'ما الأسلوب البصري المفضل؟',
     prompt_en: 'What visual style do you prefer?',
     options: [
-      { value: 'clean,modern', label_ar: '╪¿╪│┘è╪╖ ┘ê╪╣╪╡╪▒┘è', label_en: 'Clean and modern', recommended: true, reason: '╪º┘ü╪¬╪▒╪º╪╢┘è ╪ó┘à┘å' },
-      { value: 'warm,friendly', label_ar: '╪»╪º┘ü╪ª ┘ê┘ê╪»┘ê╪»', label_en: 'Warm and friendly', reason: '┘à┘å╪º╪│╪¿ ┘ä┘ä┘à╪¬╪º╪¼╪▒' },
-      { value: 'formal,corporate', label_ar: '╪▒╪│┘à┘è ┘ê┘à╪ñ╪│╪│┘è', label_en: 'Formal and corporate', reason: '┘à┘å╪º╪│╪¿ ┘ä┘ä╪ú╪╣┘à╪º┘ä' },
+      { value: 'clean,modern', label_ar: 'بسيط وعصري', label_en: 'Clean and modern', recommended: true, reason: 'افتراضي آمن' },
+      { value: 'warm,friendly', label_ar: 'دافئ وودود', label_en: 'Warm and friendly', reason: 'مناسب للمتاجر' },
+      { value: 'formal,corporate', label_ar: 'رسمي ومؤسسي', label_en: 'Formal and corporate', reason: 'مناسب للأعمال' },
     ],
   },
   languages: {
     id: 'q_languages',
     field: 'languages',
-    prompt_ar: '┘à╪º ┘ä╪║╪º╪¬ ╪º┘ä┘ê╪º╪¼┘ç╪⌐╪ƒ',
+    prompt_ar: 'ما لغات الواجهة؟',
     prompt_en: 'Which interface languages?',
     options: [
-      { value: 'ar', label_ar: '╪º┘ä╪╣╪▒╪¿┘è╪⌐ ┘ü┘é╪╖', label_en: 'Arabic only', recommended: true, reason: '┘è┘å╪º╪│╪¿ ╪º┘ä╪¼┘à┘ç┘ê╪▒ ╪º┘ä┘à╪¡┘ä┘è' },
-      { value: 'ar,en', label_ar: '╪º┘ä╪╣╪▒╪¿┘è╪⌐ ┘ê╪º┘ä╪Ñ┘å╪¼┘ä┘è╪▓┘è╪⌐', label_en: 'Arabic and English', reason: '┘è╪¬╪╖┘ä╪¿ RTL ┘êLTR' },
-      { value: 'en', label_ar: '╪º┘ä╪Ñ┘å╪¼┘ä┘è╪▓┘è╪⌐ ┘ü┘é╪╖', label_en: 'English only', reason: '╪ú╪¿╪│╪╖ ┘ä┘ä┘å╪╖╪º┘é ╪º┘ä╪╣╪º┘ä┘à┘è' },
+      { value: 'ar', label_ar: 'العربية فقط', label_en: 'Arabic only', recommended: true, reason: 'يناسب الجمهور المحلي' },
+      { value: 'ar,en', label_ar: 'العربية والإنجليزية', label_en: 'Arabic and English', reason: 'يتطلب RTL وLTR' },
+      { value: 'en', label_ar: 'الإنجليزية فقط', label_en: 'English only', reason: 'أبسط للنطاق العالمي' },
     ],
   },
   integrations: {
     id: 'q_integrations',
     field: 'integrations',
-    prompt_ar: '╪ú┘è ╪¬┘â╪º┘à┘ä╪º╪¬ ╪«╪º╪▒╪¼┘è╪⌐ ┘à╪╖┘ä┘ê╪¿╪⌐╪ƒ',
+    prompt_ar: 'أي تكاملات خارجية مطلوبة؟',
     prompt_en: 'Which external integrations are required?',
     options: [
-      { value: 'none', label_ar: '┘ä╪º ╪¬┘â╪º┘à┘ä╪º╪¬', label_en: 'None', recommended: true, reason: '┘â┘ä┘ç╪º ┘à╪¼╪º┘å┘è╪⌐ ╪¿╪»┘ê┘å ┘à┘ü╪º╪¬┘è╪¡' },
-      { value: 'email', label_ar: '╪¿╪▒┘è╪» ╪Ñ┘ä┘â╪¬╪▒┘ê┘å┘è', label_en: 'Email', reason: '┘è╪¬╪╖┘ä╪¿ ┘à╪▓┘ê╪»╪º┘ï ┘à╪¼╪º┘å┘è╪º┘ï' },
-      { value: 'payments', label_ar: '┘à╪»┘ü┘ê╪╣╪º╪¬', label_en: 'Payments', reason: '┘è╪¬╪╖┘ä╪¿ ╪¡╪│╪º╪¿ ╪»┘ü╪╣' },
+      { value: 'none', label_ar: 'لا تكاملات', label_en: 'None', recommended: true, reason: 'كلها مجانية بدون مفاتيح' },
+      { value: 'email', label_ar: 'بريد إلكتروني', label_en: 'Email', reason: 'يتطلب مزوداً مجانياً' },
+      { value: 'payments', label_ar: 'مدفوعات', label_en: 'Payments', reason: 'يتطلب حساب دفع' },
     ],
   },
   deployment_target: {
     id: 'q_deployment',
     field: 'deployment_target',
-    prompt_ar: '╪ú┘è┘å ╪¬╪▒┘è╪» ╪º┘ä┘å╪┤╪▒╪ƒ',
+    prompt_ar: 'أين تريد النشر؟',
     prompt_en: 'Where should it deploy?',
     options: [
-      { value: 'cloudflare_pages', label_ar: 'Cloudflare Pages', label_en: 'Cloudflare Pages', recommended: true, reason: '╪╖╪¿┘é╪⌐ ┘à╪¼╪º┘å┘è╪⌐ ╪»╪º╪ª┘à╪⌐' },
-      { value: 'cloudflare_workers', label_ar: 'Cloudflare Workers', label_en: 'Cloudflare Workers', reason: '┘à┘å╪º╪│╪¿ ┘ä┘ä┘Ç API' },
-      { value: 'render', label_ar: 'Render', label_en: 'Render', reason: '╪«╪»┘à╪⌐ ┘à╪¼╪º┘å┘è╪⌐ ╪¬┘å╪º┘à ╪¿╪╣╪» 15 ╪»┘é┘è┘é╪⌐' },
+      { value: 'cloudflare_pages', label_ar: 'Cloudflare Pages', label_en: 'Cloudflare Pages', recommended: true, reason: 'طبقة مجانية دائمة' },
+      { value: 'cloudflare_workers', label_ar: 'Cloudflare Workers', label_en: 'Cloudflare Workers', reason: 'مناسب للـ API' },
+      { value: 'render', label_ar: 'Render', label_en: 'Render', reason: 'خدمة مجانية تنام بعد 15 دقيقة' },
     ],
   },
   success_criteria: {
     id: 'q_success',
     field: 'success_criteria',
-    prompt_ar: '┘â┘è┘ü ┘å╪╣╪▒┘ü ╪ú┘å ╪º┘ä┘å╪│╪«╪⌐ ╪º┘ä╪ú┘ê┘ä┘ë ┘å╪¼╪¡╪¬╪ƒ',
+    prompt_ar: 'كيف نعرف أن النسخة الأولى نجحت؟',
     prompt_en: 'How will we know v1 succeeded?',
     options: [
-      { value: 'deploy_and_use', label_ar: '┘à┘å╪┤┘ê╪▒ ┘ê┘é╪º╪¿┘ä ┘ä┘ä╪º╪│╪¬╪«╪»╪º┘à', label_en: 'Deployed and usable', recommended: true, reason: '┘à╪╣┘è╪º╪▒ ┘é╪º╪¿┘ä ┘ä┘ä╪¬╪¡┘é┘é' },
-      { value: 'order_completed', label_ar: '╪Ñ╪¬┘à╪º┘à ╪╖┘ä╪¿ ┘â╪º┘à┘ä', label_en: 'A full order completes', reason: '┘è╪¬╪╖┘ä╪¿ ╪¬╪»┘ü┘é ╪º┘ä╪╖┘ä╪¿' },
-      { value: 'tests_pass', label_ar: '┘â┘ä ╪º┘ä╪º╪«╪¬╪¿╪º╪▒╪º╪¬ ╪¬┘à╪▒', label_en: 'All tests pass', reason: '╪¼┘ê╪»╪⌐ ┘é╪º╪¿┘ä╪⌐ ┘ä┘ä┘é┘è╪º╪│' },
+      { value: 'deploy_and_use', label_ar: 'منشور وقابل للاستخدام', label_en: 'Deployed and usable', recommended: true, reason: 'معيار قابل للتحقق' },
+      { value: 'order_completed', label_ar: 'إتمام طلب كامل', label_en: 'A full order completes', reason: 'يتطلب تدفق الطلب' },
+      { value: 'tests_pass', label_ar: 'كل الاختبارات تمر', label_en: 'All tests pass', reason: 'جودة قابلة للقياس' },
     ],
   },
 };
@@ -367,8 +367,8 @@ export function scoreSpec(spec: ProjectSpec, round = 0): IntakeResult {
     ? missing.map((field) => `assumed:${field}`)
     : [];
 
-  const missingAr = missing.length > 0 ? missing.join('╪î ') : '┘ä╪º ╪┤┘è╪í';
-  const summaryAr = `╪»╪▒╪¼╪⌐ ╪º┘ä╪º┘â╪¬┘à╪º┘ä ${score} ┘à┘å 100. ╪º┘ä┘å╪º┘é╪╡: ${missingAr}.`;
+  const missingAr = missing.length > 0 ? missing.join('، ') : 'لا شيء';
+  const summaryAr = `درجة الاكتمال ${score} من 100. الناقص: ${missingAr}.`;
   const summaryEn = `Completeness ${score}/100. Missing: ${missing.join(', ') || 'nothing'}.`;
 
   return {

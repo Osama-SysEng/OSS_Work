@@ -44,16 +44,32 @@ chatRoutes.post('/chat/stream', async (c) => {
         controller.enqueue(encoder.encode(sseData));
       };
 
-      // Send initial status
-      sendEvent('status', { text: '╪¼╪º╪▒┘è ╪º┘ä╪¬┘ü┘â┘è╪▒...', stage: 'intake' });
+      sendEvent('status', { text: 'Thinking…', stage: 'intake' });
 
       // Classify message (chat vs build vs other)
       const taskType = await classifyMessage(env, body.message);
 
       if (taskType === 'chat') {
-        // Simple chat response
-        sendEvent('delta', { text: '┘à╪▒╪¡╪¿╪º┘ï! ╪ú┘å╪º ┘à╪╡┘å╪╣ ╪º┘ä╪¿╪▒┘à╪¼┘è╪º╪¬ OSS Work. ┘â┘è┘ü ┘è┘à┘â┘å┘å┘è ┘à╪│╪º╪╣╪»╪¬┘â ╪º┘ä┘è┘ê┘à╪ƒ' });
-        sendEvent('done', { state: 'completed', outcome: 'chat_response' });
+        try {
+          const result = await callForAccount(env, session.accountId, body.message);
+          const text = String(result.response).trim();
+          if (!text) throw new Error('Empty model response');
+          await storeMessage(env, session.accountId, sessionId, {
+            id: uuidv4(), session_id: sessionId, role: 'assistant', text,
+            created_at: new Date().toISOString(),
+          });
+          sendEvent('delta', { text });
+          sendEvent('done', { state: 'completed', outcome: 'chat_response', session_id: sessionId });
+        } catch {
+          const isArabic = /[\u0600-\u06ff]/u.test(body.message);
+          sendEvent('error', {
+            code: 'MODEL_UNAVAILABLE',
+            message: isArabic
+              ? 'لم يتم إعداد مزود ذكاء اصطناعي بعد. أضف مفتاح مزود من صفحة الاتصالات ثم أعد المحاولة.'
+              : 'No AI provider is configured yet. Add a provider key in Connections, then try again.',
+          });
+          sendEvent('done', { state: 'failed', outcome: 'provider_unavailable', session_id: sessionId });
+        }
       } else {
         // CEO intake: deterministic completeness score against the checklist.
         const spec = draftSpecFromMessage(body.message);
@@ -74,10 +90,10 @@ chatRoutes.post('/chat/stream', async (c) => {
             id: uuidv4(),
             session_id: sessionId,
             role: 'assistant',
-            text: `${intake.summary_ar} ╪¿╪»╪ú╪¬ ╪º┘ä┘à┘ç┘à╪⌐.`,
+            text: `${intake.summary_ar} بدأت المهمة.`,
             created_at: new Date().toISOString(),
           });
-          sendEvent('delta', { text: `${intake.summary_ar}\n╪¿╪»╪ú╪¬ ╪º┘ä┘à┘ç┘à╪⌐: ${project.id}` });
+          sendEvent('delta', { text: `${intake.summary_ar}\nبدأت المهمة: ${project.id}` });
           sendEvent('done', {
             state: 'started',
             outcome: 'work_started',
@@ -117,7 +133,7 @@ chatRoutes.post('/chat/stream', async (c) => {
 
   return new Response(stream, {
     headers: {
-      'Content-Type': 'text/event-stream',
+      'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache',
       'Connection': 'keep-alive',
     },
@@ -216,22 +232,21 @@ async function handleChatResponse(c: any, env: Env, session: any, sessionId: str
         controller.enqueue(encoder.encode(sseData));
       };
 
-      // Prefer a real model call scoped to this account (its own quota and keys);
-      // fall back to the deterministic reply when no provider or key is available
-      // so chat keeps working instead of breaking.
+      // Only real provider output counts as a successful chat response.
       let response: string;
       try {
         const result = await callForAccount(env, session.accountId, message);
-        response = String(result.response).trim() || generateChatResponse(message);
+        response = String(result.response).trim();
+        if (!response) throw new Error('Empty model response');
       } catch {
-        response = generateChatResponse(message);
+        sendEvent('error', { code: 'MODEL_UNAVAILABLE', message: generateChatResponse(message) });
+        sendEvent('done', { state: 'failed', outcome: 'provider_unavailable', session_id: sessionId });
+        controller.close();
+        return;
       }
 
       // Stream response
-      for (const chunk of response.split(' ')) {
-        sendEvent('delta', { text: chunk + ' ' });
-        await new Promise(r => setTimeout(r, 50));
-      }
+      sendEvent('delta', { text: response });
 
       // Store assistant message
       const assistantMessageId = uuidv4();
@@ -250,7 +265,7 @@ async function handleChatResponse(c: any, env: Env, session: any, sessionId: str
 
   return new Response(stream, {
     headers: {
-      'Content-Type': 'text/event-stream',
+      'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache',
       'Connection': 'keep-alive',
     },
@@ -258,32 +273,25 @@ async function handleChatResponse(c: any, env: Env, session: any, sessionId: str
 }
 
 function generateChatResponse(message: string): string {
-  const lower = message.toLowerCase();
-
-  if (lower.includes('┘à╪▒╪¡╪¿') || lower.includes('hello') || lower.includes('hi')) {
-    return '┘à╪▒╪¡╪¿╪º┘ï ╪¿┘â ┘ü┘è OSS Work! ╪ú┘å╪º ┘à╪│╪º╪╣╪»┘â ┘ü┘è ╪¿┘å╪º╪í ╪º┘ä┘à╪┤╪º╪▒┘è╪╣ ╪º┘ä╪¿╪▒┘à╪¼┘è╪⌐. ╪ú╪«╪¿╪▒┘å┘è ╪¿┘ü┘â╪▒╪⌐ ┘à╪┤╪▒┘ê╪╣┘â ┘ê╪│╪ú╪¿╪»╪ú ╪º┘ä╪╣┘à┘ä ╪╣┘ä┘è┘ç ┘ü┘ê╪▒╪º┘ï.';
-  }
-
-  if (lower.includes('╪¿┘å╪º╪í') || lower.includes('build') || lower.includes('┘à┘ê┘é╪╣') || lower.includes('╪¬╪╖╪¿┘è┘é')) {
-    return '┘à┘à╪¬╪º╪▓! ┘è┘à┘â┘å┘å┘è ╪¿┘å╪º╪í ┘ç╪░╪º ╪º┘ä┘à╪┤╪▒┘ê╪╣ ┘ä┘â. ╪│╪ú┘é┘ê┘à ╪¿╪¬╪¡┘ä┘è┘ä ╪º┘ä┘à╪¬╪╖┘ä╪¿╪º╪¬ ┘ê╪Ñ┘å╪┤╪º╪í ╪«╪╖╪⌐ ╪╣┘à┘ä ╪½┘à ╪º┘ä╪¿╪»╪í ┘ü┘è ╪º┘ä╪¬┘å┘ü┘è╪░. ┘è╪▒╪¼┘ë ╪¬╪▓┘ê┘è╪»┘è ╪¿╪¬┘ü╪º╪╡┘è┘ä ╪ú┘â╪½╪▒ ╪╣┘å ╪º┘ä┘à╪┤╪▒┘ê╪╣: ┘å┘ê╪╣┘ç╪î ╪º┘ä┘à┘à┘è╪▓╪º╪¬ ╪º┘ä┘à╪╖┘ä┘ê╪¿╪⌐╪î ╪º┘ä╪¬┘é┘å┘è╪º╪¬ ╪º┘ä┘à┘ü╪╢┘ä╪⌐╪î ┘ê┘ç╪»┘ü ╪º┘ä┘à╪│╪¬╪«╪»┘à┘è┘å.';
-  }
-
-  return '┘ü┘ç┘à╪¬ ╪╖┘ä╪¿┘â. ╪¿╪╡┘ü╪¬┘è ┘à╪╡┘å╪╣ ╪¿╪▒┘à╪¼┘è╪º╪¬ ╪░┘â┘è╪î ┘è┘à┘â┘å┘å┘è ┘à╪│╪º╪╣╪»╪¬┘â ┘ü┘è ╪¿┘å╪º╪í ┘à┘ê╪º┘é╪╣╪î ╪¬╪╖╪¿┘è┘é╪º╪¬╪î ┘ê╪º╪¼┘ç╪º╪¬ ╪¿╪▒┘à╪¼┘è╪⌐╪î ╪ú┘å╪╕┘à╪⌐ ╪ú╪¬┘à╪¬╪⌐╪î ┘ê╪º┘ä┘à╪▓┘è╪». ┘è╪▒╪¼┘ë ╪¬┘ê╪╢┘è╪¡ ┘à╪º ╪¬╪▒┘è╪» ╪¿┘å╪º╪ñ┘ç ╪¿╪º┘ä╪¬┘ü╪╡┘è┘ä.';
+  return /[\u0600-\u06ff]/u.test(message)
+    ? 'لم يتم إعداد مزود ذكاء اصطناعي بعد. أضف مفتاح مزود ثم أعد المحاولة.'
+    : 'No AI provider is configured yet. Add a provider key, then try again.';
 }
 
 async function classifyMessage(env: Env, message: string): Promise<string> {
   // Simplified classification - in production would use the CEO intake module
   const lower = message.toLowerCase();
 
-  const buildKeywords = ['╪¿┘å╪º╪í', 'build', '╪Ñ┘å╪┤╪º╪í', 'create', '┘à┘ê┘é╪╣', 'website', '╪¬╪╖╪¿┘è┘é', 'app', 'api', '╪ú╪¬┘à╪¬╪⌐', 'automation'];
-  const extendKeywords = ['╪¬┘ê╪│┘è╪╣', 'extend', '╪Ñ╪╢╪º┘ü╪⌐', 'add', '┘à┘è╪▓╪⌐', 'feature', '╪Ñ╪╡┘ä╪º╪¡', 'fix', 'bug'];
-  const cleanCodeKeywords = ['╪¬┘å╪╕┘è┘ü', 'clean', '╪Ñ╪╣╪º╪»╪⌐ ┘ç┘è┘â┘ä╪⌐', 'refactor', '╪¬╪¡╪│┘è┘å', 'improve'];
-  const cleanDataKeywords = ['╪¬┘å╪╕┘è┘ü ╪¿┘è╪º┘å╪º╪¬', 'clean data', '╪¬╪¡┘ä┘è┘ä', 'analyze', 'csv', 'excel', '╪¿┘è╪º┘å╪º╪¬'];
+  const buildKeywords = ['بناء', 'ابن', 'إنشاء', 'انشاء', 'موقع', 'تطبيق', 'صمم', 'صمّم', 'build', 'create', 'website', 'app', 'api', 'automation'];
+  const extendKeywords = ['توسيع', 'إضافة', 'اضافة', 'ميزة', 'إصلاح', 'اصلح', 'extend', 'add', 'feature', 'fix', 'bug'];
+  const cleanCodeKeywords = ['تنظيف', 'إعادة هيكلة', 'اعادة هيكلة', 'refactor', 'clean code'];
+  const cleanDataKeywords = ['تنظيف البيانات', 'تحليل البيانات', 'تحليل', 'clean data', 'analyze', 'csv', 'excel'];
 
-  if (buildKeywords.some(k => lower.includes(k))) return 'build_new';
-  if (extendKeywords.some(k => lower.includes(k))) return 'extend';
-  if (cleanCodeKeywords.some(k => lower.includes(k))) return 'clean_code';
-  if (cleanDataKeywords.some(k => lower.includes(k))) return 'clean_data';
+  const hasKeyword = (keyword: string) => new RegExp(`(?:^|[^\\p{L}\\p{N}_])${keyword}(?=$|[^\\p{L}\\p{N}_])`, 'u').test(lower);
+  if (buildKeywords.some(hasKeyword)) return 'build_new';
+  if (extendKeywords.some(hasKeyword)) return 'extend';
+  if (cleanCodeKeywords.some(hasKeyword)) return 'clean_code';
+  if (cleanDataKeywords.some(hasKeyword)) return 'clean_data';
 
   return 'chat';
 }

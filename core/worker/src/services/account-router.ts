@@ -43,7 +43,10 @@ export async function callForAccount(
     confidentiality: false,
     language,
     estimatedOutputTokens: 400,
-    messages: [{ role: 'user', content: message }],
+    messages: [
+      { role: 'system', content: 'You are OSS Work, a helpful AI assistant and software engineering agent. Respond naturally in the language of the latest user message, in any language you support, unless the user explicitly requests another language. Preserve Unicode and code accurately. Never claim to have executed tools, built projects or deployed software without actual evidence.' },
+      { role: 'user', content: message },
+    ],
   };
   return router.routeCall(params);
 }
