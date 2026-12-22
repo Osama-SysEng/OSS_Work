@@ -27,6 +27,8 @@ test-results.txt
 
 # Ignore environment variables
 .env
+.dev.vars
+**/.dev.vars
 
 # Ignore IDE files
 .vscode/

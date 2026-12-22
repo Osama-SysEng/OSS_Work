@@ -121,6 +121,27 @@ describe('agent browser-task endpoint', () => {
     expect(res.status).toBe(503);
   });
 
+  it('returns 503 when a Durable Object RPC stub exposes but does not implement dispatch', async () => {
+    const { env } = makeEnv();
+    const incompleteEnv = {
+      ...env,
+      ACCOUNT_DO: {
+        idFromName: () => 'account',
+        get: () => ({
+          dispatchBrowserTask: async () => {
+            throw new TypeError('The RPC receiver does not implement the method');
+          },
+        }),
+      },
+    } as unknown as Env;
+    const res = await post(incompleteEnv, {
+      platform: 'example', goal: 'Open',
+      actions: [{ action_type: 'navigate', url: 'https://example.com/' }],
+    });
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ error: 'Browser task dispatch is unavailable on this worker' });
+  });
+
   it.each([
     ['unsupported action', { platform: 'example', goal: 'x', actions: [{ action_type: 'eval', selector: '#a' }] }],
     ['non-http navigation', { platform: 'example', goal: 'x', actions: [{ action_type: 'navigate', url: 'file:///etc/passwd' }] }],
@@ -154,5 +175,23 @@ describe('agent browser-task endpoint', () => {
   it('rejects a malformed task id on read', async () => {
     const { env } = makeEnv();
     expect((await get(env, 'not-a-uuid')).status).toBe(400);
+  });
+
+  it('returns 503 when a Durable Object RPC stub cannot read browser tasks', async () => {
+    const { env } = makeEnv();
+    const incompleteEnv = {
+      ...env,
+      ACCOUNT_DO: {
+        idFromName: () => 'account',
+        get: () => ({
+          getBrowserTask: async () => {
+            throw new TypeError('The RPC receiver does not implement the method');
+          },
+        }),
+      },
+    } as unknown as Env;
+    const res = await get(incompleteEnv, '11111111-2222-3333-4444-555555555555');
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ error: 'Browser task lookup is unavailable on this worker' });
   });
 });

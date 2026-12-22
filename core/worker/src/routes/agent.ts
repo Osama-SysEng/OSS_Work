@@ -71,7 +71,14 @@ agentRoutes.post('/browser-task', async (c) => {
   if (typeof accountStub.dispatchBrowserTask !== 'function') {
     return c.json({ error: 'Browser task dispatch is unavailable on this worker' }, 503);
   }
-  const connected = await accountStub.dispatchBrowserTask(session.accountId, task);
+  let connected: boolean;
+  try {
+    connected = await accountStub.dispatchBrowserTask(session.accountId, task);
+  } catch {
+    // Cloudflare RPC stubs expose unknown methods as functions. A `typeof`
+    // check alone cannot detect an older DO class that lacks this method.
+    return c.json({ error: 'Browser task dispatch is unavailable on this worker' }, 503);
+  }
   if (!connected) return c.json({ error: 'Local agent is not connected' }, 503);
 
   return c.json({ task_id: task.task_id, status: 'awaiting_local_approval' }, 202);
@@ -88,7 +95,12 @@ agentRoutes.get('/browser-task/:taskId', async (c) => {
   if (typeof accountStub.getBrowserTask !== 'function') {
     return c.json({ error: 'Browser task lookup is unavailable on this worker' }, 503);
   }
-  const task = await accountStub.getBrowserTask(session.accountId, taskId);
+  let task: unknown;
+  try {
+    task = await accountStub.getBrowserTask(session.accountId, taskId);
+  } catch {
+    return c.json({ error: 'Browser task lookup is unavailable on this worker' }, 503);
+  }
   if (!task) return c.json({ error: 'Task not found' }, 404);
   return c.json(task);
 });

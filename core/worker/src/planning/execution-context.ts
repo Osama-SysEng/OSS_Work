@@ -59,7 +59,7 @@ export async function buildSafeExecutionContext(
       return {
         platform: row.platform,
         required: row.required,
-        status: expired ? 'expired' : 'missing' as const,
+        status: expired ? ('expired' as const) : ('missing' as const),
         execution_path: 'unavailable' as const,
         scopes: [],
         reason: expired ? 'Connection has expired.' : 'No active account connection is available.',

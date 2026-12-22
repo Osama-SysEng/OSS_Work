@@ -1,0 +1,98 @@
+name = "oss-work-core"
+main = "src/index.ts"
+compatibility_date = "2024-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+
+[assets]
+directory = "../../apps/web/dist"
+binding = "ASSETS"
+
+[vars]
+ENVIRONMENT = "production"
+LOG_LEVEL = "warn"
+# FreeLLMAPI local gateway (optional). Its key is a secret, set with
+# `wrangler secret put FREELLMAPI_API_KEY`; the router only exposes the gateway
+# when that key is present. The base URL defaults to the local desktop app;
+# uncomment and change it only when the gateway is not on localhost.
+# FREELLMAPI_BASE_URL = "http://127.0.0.1:31415/v1"
+
+# Durable Objects
+[[durable_objects.bindings]]
+name = "ACCOUNT_DO"
+class_name = "AccountDurableObject"
+
+[[durable_objects.bindings]]
+name = "PROJECT_DO"
+class_name = "ProjectDurableObject"
+
+[[durable_objects.bindings]]
+name = "WORKFLOW_DO"
+class_name = "WorkflowDurableObject"
+
+# D1 Database
+[[d1_databases]]
+binding = "DB"
+database_name = "oss-work-db"
+database_id = "xxx"
+
+# Queues
+[[queues.producers]]
+binding = "TASK_QUEUE"
+queue = "oss-work-tasks"
+
+[[queues.consumers]]
+queue = "oss-work-tasks"
+max_batch_size = 10
+max_batch_timeout = 30
+
+# Workflows
+[[workflows]]
+name = "PROJECT_WORKFLOW"
+binding = "PROJECT_WORKFLOW"
+class_name = "ProjectWorkflow"
+
+[[workflows]]
+name = "TEAM_WORKFLOW"
+binding = "TEAM_WORKFLOW"
+class_name = "TeamWorkflow"
+
+# KV for cache/session
+[[kv_namespaces]]
+binding = "CACHE_KV"
+id = "xxx"
+preview_id = "xxx"
+
+# R2 for artifacts
+[[r2_buckets]]
+binding = "ARTIFACTS_BUCKET"
+bucket_name = "oss-work-artifacts"
+
+# AI (Workers AI)
+[ai]
+binding = "AI"
+
+# Secrets (set via wrangler secret put)
+# GOOGLE_CLIENT_ID
+# GOOGLE_CLIENT_SECRET
+# GROQ_API_KEY
+# NVIDIA_API_KEY
+# CF_API_TOKEN
+# CF_ACCOUNT_ID
+# OPENROUTER_API_KEY
+# GEMINI_API_KEY
+# JWT_SECRET
+# VAPID_PUBLIC_KEY
+# VAPID_PRIVATE_KEY
+# VAULT_KEY            # per-account provider-key vault; required to store keys
+# FREELLMAPI_API_KEY   # local FreeLLMAPI gateway (optional)
+
+[[migrations]]
+tag = "v1"
+new_classes = ["AccountDurableObject", "ProjectDurableObject", "WorkflowDurableObject"]
+
+[observability]
+enabled = true
+
+[triggers]
+crons = ["0 2 * * *", "0 3 * * *", "0 4 * * 1", "5 0 * * *", "*/30 * * * *"]  # Canary, B7 scan, weekly B7 report, encrypted export, watchdog

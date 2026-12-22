@@ -1,0 +1,217 @@
+import * as yaml from 'yaml';
+import type { Env } from '../env.ts';
+import type { RouterConfig } from '../types';
+
+let cachedConfig: RouterConfig | null = null;
+
+export async function loadProvidersConfig(env: Env): Promise<RouterConfig> {
+  if (cachedConfig) {
+    return cachedConfig;
+  }
+
+  // In production, this would load from KV or a config file in the repo
+  // For now, we'll embed the config directly
+  const config: RouterConfig = {
+    router: {
+      sdk_retries: 0,
+      cooldown_seconds: [60, 120, 240, 480, 900],
+      safety_margin: 0.15,
+      max_prompt_tokens: {
+        groq: 6000,
+        default: 24000,
+      },
+      timeout_ms: 30000,
+    },
+    tiers: {
+      fast: ['groq', 'nim', 'cloudflare', 'openrouter_free', 'gemini_flash'],
+      reasoning: ['nim', 'groq', 'opencode_zen', 'gemini_flash', 'openrouter_free'],
+      coder: ['opencode_zen', 'nim', 'groq', 'cloudflare', 'openrouter_free'],
+      vision: ['nim', 'gemini_flash', 'openrouter_free', 'cloudflare'],
+      consultants: ['gemini_flash', 'groq', 'nim', 'cloudflare'],
+      embeddings: ['cloudflare', 'gemini_flash'],
+      speech: ['groq', 'cloudflare'],
+    },
+    providers: {
+      groq: {
+        base_url: 'https://api.groq.com/openai/v1',
+        key_env: 'GROQ_API_KEY',
+        limits: {
+          per: 'model',
+          rpm: 30,
+          rpd: 1000,
+          tpm: 8000,
+          tpd: 200000,
+        },
+        reset: 'from_headers',
+        models: [
+          { id: 'groq_llama3_70b', tier: ['fast', 'reasoning'], context: 8192 },
+          { id: 'groq_llama3_8b', tier: ['fast'], context: 8192 },
+          { id: 'groq_mixtral_8x7b', tier: ['fast', 'reasoning'], context: 32768 },
+          { id: 'groq_gemma2_9b', tier: ['fast'], context: 8192 },
+          { id: 'groq_qwen_2_5_72b', tier: ['reasoning', 'coder'], context: 32768 },
+          { id: 'groq_llama3_1_70b', tier: ['reasoning', 'coder'], context: 131072 },
+          { id: 'groq_whisper', tier: ['speech'], context: 0, modalities: ['audio'] },
+        ],
+      },
+      nim: {
+        base_url: 'https://integrate.api.nvidia.com/v1',
+        key_env: 'NVIDIA_API_KEY',
+        limits: {
+          per: 'account',
+          rpm: 40,
+          rpd: 10000,
+        },
+        reset: 'from_headers',
+        notes: 'Phone verification required; keys expire after 6 months',
+        models: [
+          { id: 'nim_nemotron_3_ultra', tier: ['reasoning', 'coder'], context: 128000 },
+          { id: 'nim_llama_3_1_405b', tier: ['reasoning'], context: 128000 },
+          { id: 'nim_nemotron_4_340b', tier: ['reasoning', 'coder'], context: 128000 },
+          { id: 'nim_code_llama_70b', tier: ['coder'], context: 16384 },
+          { id: 'nim_nv_embed_qa', tier: ['embeddings'], context: 0, modalities: ['embeddings'] },
+          { id: 'nim_cosmos_reason1', tier: ['reasoning'], context: 128000 },
+          { id: 'nim_vl', tier: ['vision'], context: 0, modalities: ['vision'] },
+        ],
+      },
+      cloudflare: {
+        base_url: 'https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/ai/run',
+        key_env: 'CF_API_TOKEN',
+        limits: {
+          per: 'account',
+          neurons_per_day: 10000,
+        },
+        reset: '00:00 UTC',
+        models: [
+          { id: 'cf_llama_3_1_8b', tier: ['fast', 'coder'], context: 8192 },
+          { id: 'cf_llama_3_1_70b', tier: ['reasoning'], context: 8192 },
+          { id: 'cf_llama_3_2_3b', tier: ['fast'], context: 8192 },
+          { id: 'cf_mistral_7b', tier: ['fast'], context: 8192 },
+          { id: 'cf_phi_3_5', tier: ['fast', 'coder'], context: 4096 },
+          { id: 'cf_flux', tier: ['vision'], context: 0, modalities: ['image'] },
+          { id: 'cf_whisper', tier: ['speech'], context: 0, modalities: ['audio'] },
+          { id: 'cf_bge_base', tier: ['embeddings'], context: 0, modalities: ['embeddings'] },
+        ],
+      },
+      openrouter_free: {
+        base_url: 'https://openrouter.ai/api/v1',
+        key_env: 'OPENROUTER_API_KEY',
+        limits: {
+          per: 'account',
+          rpm: 20,
+          rpd: 50,
+        },
+        reset: 'from_headers',
+        role: 'gateway',
+        gateway: true,
+        gateway_kind: 'aggregator',
+        notes:
+          'Gateway over many upstream providers. Free tier is 20 rpm / 50 rpd; the 1,000/day tier needs a purchase, so this stays a spare. Model ids are OpenRouter\'s real ids so the gateway is functional, not paper.',
+        models: [
+          // Fast, high-volume text.
+          { id: 'liquid/lfm-3-1.7b:free', tier: ['fast'], context: 262144 },
+          { id: 'google/gemma-4-26b-a4b-it:free', tier: ['fast', 'vision'], context: 262144, modalities: ['text', 'vision'] },
+          // Reasoning.
+          { id: 'nvidia/nemotron-3-ultra-550b-a55b:free', tier: ['reasoning'], context: 1000000 },
+          { id: 'nvidia/nemotron-3.5-lightning:free', tier: ['reasoning'], context: 1000000 },
+          { id: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', tier: ['reasoning'], context: 256000 },
+          // Coder and agents.
+          { id: 'meta/muse-ember-1.1:free', tier: ['coder', 'reasoning'], context: 1048576 },
+          { id: 'recursive/flint-v1.1:free', tier: ['coder'], context: 262144 },
+          // Vision.
+          { id: 'nvidia/nemotron-3.5-super-vl:free', tier: ['vision'], context: 1000000, modalities: ['text', 'vision'] },
+          { id: 'google/gemma-4-31b-it:free', tier: ['vision', 'fast'], context: 262144, modalities: ['text', 'vision'] },
+        ],
+      },
+      gemini_flash: {
+        base_url: 'https://generativelanguage.googleapis.com/v1beta',
+        key_env: 'GEMINI_API_KEY',
+        limits: {
+          per: 'project',
+          rpd: 20,
+        },
+        reset: 'midnight America/Los_Angeles',
+        notes: 'Free-tier prompts may train models outside EEA/UK/CH',
+        models: [
+          { id: 'gemini_1_5_flash', tier: ['fast', 'reasoning', 'vision'], context: 1048576 },
+          { id: 'gemini_1_5_flash_lite', tier: ['fast'], context: 1048576 },
+          { id: 'gemini_embedding', tier: ['embeddings'], context: 0, modalities: ['embeddings'] },
+        ],
+      },
+      opencode_zen: {
+        base_url: 'https://opencode.ai/zen/v1',
+        via: 'opencode_session',
+        limits: { per: 'account' },
+        reset: 'from_headers',
+        notes: 'Free models gated to OpenCode sessions; prompts may be used for training',
+        models: [
+          { id: 'opencode_zen_coder', tier: ['coder'], context: 128000 },
+          { id: 'opencode_zen_reasoning', tier: ['reasoning'], context: 128000 },
+        ],
+      },
+    },
+  };
+
+  // FreeLLMAPI is a local OpenAI-compatible gateway. It is only exposed when its
+  // key is present, so a missing key can never turn into a hard auth failure in
+  // a tier chain. The base URL defaults to the desktop app on localhost and can
+  // be pointed elsewhere with FREELLMAPI_BASE_URL. Models route only once the
+  // gateway's upstream provider keys are configured in the desktop app.
+  if (env.FREELLMAPI_API_KEY) {
+    config.providers.freellmapi = {
+      base_url: env.FREELLMAPI_BASE_URL ?? 'http://127.0.0.1:31415/v1',
+      key_env: 'FREELLMAPI_API_KEY',
+      limits: {
+        per: 'account',
+        rpm: 60,
+        rpd: 2000,
+      },
+      reset: 'from_headers',
+      role: 'gateway',
+      gateway: true,
+      gateway_kind: 'aggregator',
+      notes:
+        'Local FreeLLMAPI gateway (OpenAI-compatible). `auto` is the gateway router and is the only model listed, because the router drops a whole provider after one failure, so extra models would not act as fallbacks. Models route only once the gateway upstream provider keys are configured in the desktop app. Limits are estimates for a self-hosted gateway; adjust to your plan.',
+      models: [
+        { id: 'auto', tier: ['fast', 'reasoning', 'coder'], context: 1000000 },
+      ],
+    };
+    config.tiers.fast = [...config.tiers.fast, 'freellmapi'];
+    config.tiers.reasoning = [...config.tiers.reasoning, 'freellmapi'];
+    config.tiers.coder = [...config.tiers.coder, 'freellmapi'];
+  }
+
+  cachedConfig = config;
+  return config;
+}
+
+export function getCachedConfig(): RouterConfig | null {
+  return cachedConfig;
+}
+
+export function invalidateCache(): void {
+  cachedConfig = null;
+}
+
+/** Every provider marked as a gateway, with the free models it exposes. */
+export function listGateways(config: RouterConfig): Array<{
+  id: string;
+  kind: string;
+  free_models: number;
+  tiers: string[];
+}> {
+  return Object.entries(config.providers)
+    .filter(([, provider]) => provider.gateway === true)
+    .map(([id, provider]) => ({
+      id,
+      kind: provider.gateway_kind ?? 'aggregator',
+      free_models: provider.models.length,
+      tiers: [...new Set(provider.models.flatMap((model) => model.tier))],
+    }));
+}
+
+/** All gateway model ids across every gateway, useful for capacity reporting. */
+export function gatewayModelIds(config: RouterConfig): string[] {
+  return Object.values(config.providers)
+    .filter((provider) => provider.gateway === true)
+    .flatMap((provider) => provider.models.map((model) => model.id));
+}
