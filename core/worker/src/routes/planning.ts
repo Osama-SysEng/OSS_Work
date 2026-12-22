@@ -49,8 +49,14 @@ planningRoutes.post('/:projectId/runner/complete', async (c) => {
   if (body.decision !== 'continue' && body.decision !== 'cancel') {
     return c.json({ error: 'Decision must be continue or cancel' }, 422);
   }
+  const projectId = c.req.param('projectId');
   if (body.decision === 'cancel') {
-    return c.json({ accepted: true, stage, decision: 'cancel' });
+    const workflowEventSent = await sendWorkflowEvent(c.env, projectId, {
+      decision: 'cancel',
+      stage,
+      passed: false,
+    });
+    return c.json({ accepted: true, stage, decision: 'cancel', workflow_event_sent: workflowEventSent });
   }
 
   if (!isEvidenceBundle(body.evidence)) {
@@ -60,15 +66,44 @@ planningRoutes.post('/:projectId/runner/complete', async (c) => {
     return c.json({ error: 'Evidence stage does not match callback stage' }, 422);
   }
 
-  const projectId = c.req.param('projectId');
   const projectStub = c.env.PROJECT_DO.get(c.env.PROJECT_DO.idFromName(projectId));
   const state = await projectStub.getState();
   const previous = state?.evidence_bundles?.[stage] as EvidenceBundle | undefined;
   const merged = previous ? mergeEvidence(previous, body.evidence) : body.evidence;
   await projectStub.addEvidenceBundle(stage, merged);
 
-  return c.json({ accepted: true, stage, decision: 'continue' });
+  const passed = merged.envelopes.every((envelope) => envelope.status !== 'failed');
+  const workflowEventSent = await sendWorkflowEvent(c.env, projectId, {
+    decision: 'continue',
+    stage,
+    passed,
+  });
+  return c.json({ accepted: true, stage, decision: 'continue', workflow_event_sent: workflowEventSent });
 });
+
+async function sendWorkflowEvent(
+  env: Env,
+  projectId: string,
+  payload: { decision: 'continue' | 'cancel'; stage: string; passed: boolean },
+): Promise<boolean> {
+  const extendedEnv = env as Env & {
+    PROJECT_WORKFLOW?: {
+      get: (instanceId: string) => Promise<{ sendEvent: (event: { type: string; payload: unknown }) => Promise<void> }>;
+    };
+  };
+  const workflow = extendedEnv.PROJECT_WORKFLOW;
+  if (!workflow || typeof workflow.get !== 'function') return false;
+
+  const instanceId = await env.CACHE_KV.get(`workflow:project:${projectId}`);
+  if (!instanceId) return false;
+  try {
+    const instance = await workflow.get(instanceId);
+    await instance.sendEvent({ type: `runner:complete:${projectId}`, payload });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function isEvidenceBundle(value: unknown): value is EvidenceBundle {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;

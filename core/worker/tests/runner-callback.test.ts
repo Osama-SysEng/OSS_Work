@@ -39,6 +39,7 @@ function bundle(overrides: Partial<EvidenceBundle> = {}): EvidenceBundle {
 function makeEnv(options: { previous?: EvidenceBundle } = {}) {
   const kv = new Map<string, string>();
   const added: Array<{ stage: string; bundle: EvidenceBundle }> = [];
+  const workflowEvents: Array<{ type: string; payload: unknown }> = [];
   const projectStub = {
     getState: async () => ({
       evidence_bundles: options.previous ? { P5: options.previous } : {},
@@ -50,7 +51,7 @@ function makeEnv(options: { previous?: EvidenceBundle } = {}) {
   const env = {
     RUNNER_CALLBACK_TOKEN: 'runner-secret',
     CACHE_KV: {
-      get: async () => null,
+      get: async (key: string) => key === 'workflow:project:proj_1' ? 'workflow-1' : null,
       put: async () => undefined,
       delete: async () => undefined,
     },
@@ -58,9 +59,12 @@ function makeEnv(options: { previous?: EvidenceBundle } = {}) {
       idFromName: (name: string) => name as never,
       get: () => projectStub,
     },
+    PROJECT_WORKFLOW: {
+      get: async () => ({ sendEvent: async (event: { type: string; payload: unknown }) => { workflowEvents.push(event); } }),
+    },
   } as unknown as Env;
   void kv;
-  return { env, added };
+  return { env, added, workflowEvents };
 }
 
 function app(env: Env) {
@@ -111,12 +115,16 @@ describe('runner completion callback', () => {
   });
 
   it('stores valid evidence and accepts the callback', async () => {
-    const { env, added } = makeEnv();
+    const { env, added, workflowEvents } = makeEnv();
     const res = await post(env, { decision: 'continue', stage: 'P5', task_type: 'build_new', evidence: bundle() });
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ accepted: true, stage: 'P5' });
     expect(added).toHaveLength(1);
     expect(added[0].bundle.envelopes).toHaveLength(1);
+    expect(workflowEvents).toEqual([{
+      type: 'runner:complete:proj_1',
+      payload: { decision: 'continue', stage: 'P5', passed: true },
+    }]);
   });
 
   it('merges evidence across callbacks, deduplicating envelopes and artifacts and summing metrics', async () => {
@@ -150,7 +158,7 @@ describe('runner completion callback', () => {
   });
 
   it('accepts a failed-status envelope as recorded evidence without claiming success upstream', async () => {
-    const { env, added } = makeEnv();
+    const { env, added, workflowEvents } = makeEnv();
     const failed = bundle({
       envelopes: [envelope({ status: 'failed', evidence: [{ command: 'npm test', exit_code: 1, output_excerpt: 'boom' }] })],
     });
@@ -159,5 +167,6 @@ describe('runner completion callback', () => {
     expect(res.status).toBe(200);
     expect(added).toHaveLength(1);
     expect(added[0].bundle.envelopes[0].status).toBe('failed');
+    expect(workflowEvents[0].payload).toMatchObject({ passed: false });
   });
 });
