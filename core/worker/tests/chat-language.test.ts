@@ -78,4 +78,12 @@ describe('Unicode chat transport (mocked provider, not live model verification)'
     expect(result.summary_ar).toContain('درجة الاكتمال');
     expect(JSON.stringify(result)).not.toMatch(/[╪┘]/u);
   });
+
+  it('ends the interview at the last round with recorded assumptions', () => {
+    const result = scoreSpec(draftSpecFromMessage('Build a website'), 3);
+    expect(result.decision).toBe('start');
+    expect(result.questions).toHaveLength(0);
+    expect(result.assumptions.length).toBeGreaterThan(0);
+    expect(result.assumptions.every((item) => item.startsWith('assumed:'))).toBe(true);
+  });
 });

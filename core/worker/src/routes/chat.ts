@@ -304,18 +304,25 @@ async function storeMessage(env: Env, accountId: string, sessionId: string, mess
   const trimmed = existing.slice(-100);
   await env.CACHE_KV.put(key, JSON.stringify(trimmed), { expirationTtl: 86400 * 30 });
 
-  // Also store in D1
-  await env.DB.prepare(`
-    INSERT INTO messages (id, session_id, role, text, attachments, created_at)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).bind(
-    message.id,
-    sessionId,
-    message.role,
-    message.text,
-    message.attachments ? JSON.stringify(message.attachments) : null,
-    message.created_at
-  ).run();
+  // Also store in D1. The KV copy above is the history the app reads; the D1 row
+  // is a durable mirror for reporting. A local database without its migrations
+  // must not turn a normal chat turn into a 500, so a mirror failure is logged
+  // and the conversation continues.
+  try {
+    await env.DB.prepare(`
+      INSERT INTO messages (id, session_id, role, text, attachments, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).bind(
+      message.id,
+      sessionId,
+      message.role,
+      message.text,
+      message.attachments ? JSON.stringify(message.attachments) : null,
+      message.created_at
+    ).run();
+  } catch (error) {
+    console.error('[chat] D1 message mirror failed; history stays in KV', error);
+  }
 }
 
 async function getMessages(env: Env, accountId: string, sessionId: string): Promise<any[]> {

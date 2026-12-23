@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { v4 as uuidv4 } from 'uuid';
 import type { Env } from '../env.ts';
-import { loadPlatformsConfig } from '../config/platforms';
+import { loadPlatformsConfig, providerKeyLinks } from '../config/platforms';
 import { loadProvidersConfig } from '../config/providers';
 import { isVaultAvailable } from '../security/vault';
 
@@ -55,11 +55,15 @@ connectionRoutes.get('/providers', async (c) => {
         }
       }
 
+      const links = await providerKeyLinks(id);
+
       return {
         id,
         connected: keyFromAccount || keyFromServer,
         source: keyFromAccount ? 'account' : keyFromServer ? 'server' : null,
         key_env: provider.key_env ?? null,
+        key_url: links.key_url,
+        signup_url: links.signup_url,
         base_url: provider.base_url,
         gateway: provider.gateway === true,
         notes: provider.notes ?? null,

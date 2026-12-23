@@ -90,6 +90,129 @@ projectRoutes.get('/:projectId/events', async (c) => {
   return c.json({ events });
 });
 
+// The frozen plan for the workspace. The UI polls this after Gate A.
+projectRoutes.get('/:projectId/plan', async (c) => {
+  const env = c.env;
+  const session = await getSession(c);
+  if (!session) {
+    throw new HTTPException(401, { message: 'Authentication required' });
+  }
+
+  const projectId = c.req.param('projectId');
+  const owned = await env.DB.prepare('SELECT id FROM projects WHERE id = ? AND account_id = ?')
+    .bind(projectId, session.accountId).first();
+  if (!owned) {
+    throw new HTTPException(404, { message: 'Project not found' });
+  }
+
+  const projectStub = env.PROJECT_DO.get(env.PROJECT_DO.idFromName(projectId));
+  let plan = await projectStub.getPlan();
+  if (!plan) {
+    // The D1 mirror keeps a plan visible even if the Durable Object restarted.
+    const row = await env.DB.prepare('SELECT plan_json FROM project_plans WHERE project_id = ?')
+      .bind(projectId).first() as { plan_json?: string } | null;
+    if (!row?.plan_json) {
+      return c.json({ plan: null, error: 'plan_not_ready' }, 404);
+    }
+    plan = JSON.parse(row.plan_json);
+  }
+
+  return c.json({ plan });
+});
+
+// A planning contract file (spec, architecture, openapi, schema, tasks, ...).
+projectRoutes.get('/:projectId/plan/file/:name', async (c) => {
+  const env = c.env;
+  const session = await getSession(c);
+  if (!session) {
+    throw new HTTPException(401, { message: 'Authentication required' });
+  }
+
+  const projectId = c.req.param('projectId');
+  const name = c.req.param('name');
+  if (!/^[a-z0-9._-]+$/i.test(name)) {
+    throw new HTTPException(400, { message: 'Invalid file name' });
+  }
+
+  const owned = await env.DB.prepare('SELECT id FROM projects WHERE id = ? AND account_id = ?')
+    .bind(projectId, session.accountId).first();
+  if (!owned) {
+    throw new HTTPException(404, { message: 'Project not found' });
+  }
+
+  // Only a file the planning stage actually recorded is served; the artifacts
+  // table is the evidence, so a guessed path cannot leak another project's file.
+  const row = await env.DB.prepare('SELECT kind FROM artifacts WHERE project_id = ? AND (kind = ? OR kind = ?)')
+    .bind(projectId, `contracts/${name}`, `planning/${name}`).first() as { kind?: string } | null;
+  if (!row?.kind) {
+    throw new HTTPException(404, { message: 'File not available yet' });
+  }
+
+  const object = await env.ARTIFACTS_BUCKET.get(`projects/${projectId}/${row.kind}`);
+  if (!object) {
+    throw new HTTPException(404, { message: 'File not available yet' });
+  }
+
+  return new Response(object.body, {
+    headers: {
+      'Content-Type': object.httpMetadata?.contentType ?? 'text/plain; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
+  });
+});
+
+// The connect step: every required platform is either connected or explicitly
+// replaced by a free fallback. Only then does the build stage start, so the
+// factory never silently pretends a missing connection exists.
+projectRoutes.post('/:projectId/connections/ready', async (c) => {
+  const env = c.env;
+  const session = await getSession(c);
+  if (!session) {
+    throw new HTTPException(401, { message: 'Authentication required' });
+  }
+
+  const projectId = c.req.param('projectId');
+  const body = await c.req.json().catch(() => ({} as { skipped?: string[] })) as { skipped?: string[] };
+  const skipped = new Set(Array.isArray(body.skipped) ? body.skipped : []);
+
+  const owned = await env.DB.prepare('SELECT id FROM projects WHERE id = ? AND account_id = ?')
+    .bind(projectId, session.accountId).first();
+  if (!owned) {
+    throw new HTTPException(404, { message: 'Project not found' });
+  }
+
+  const rows = await env.DB.prepare(
+    'SELECT platform, required, status FROM connection_plans WHERE project_id = ?',
+  ).bind(projectId).all() as { results?: Array<{ platform: string; required: number; status: string }> };
+
+  const unresolved = (rows.results ?? [])
+    .filter((row) => row.required === 1 && row.status !== 'connected' && !skipped.has(row.platform))
+    .map((row) => row.platform);
+
+  if (unresolved.length > 0) {
+    return c.json({ success: false, unresolved }, 400);
+  }
+
+  for (const platform of skipped) {
+    await env.DB.prepare(
+      'UPDATE connection_plans SET status = ? WHERE project_id = ? AND platform = ?',
+    ).bind('skipped', projectId, platform).run();
+  }
+
+  const workflowEventSent = await sendWorkflowEvent(
+    env,
+    projectId,
+    `connections:ready:${projectId}`,
+    { decision: 'ready', skipped: [...skipped] },
+  );
+
+  await env.DB.prepare('UPDATE projects SET state = ?, updated_at = ? WHERE id = ?')
+    .bind('building', new Date().toISOString(), projectId)
+    .run();
+
+  return c.json({ success: true, workflow_event_sent: workflowEventSent, skipped: [...skipped] });
+});
+
 // Approve gate (Gate A or Gate B)
 projectRoutes.post('/:projectId/gate', async (c) => {
   const env = c.env;

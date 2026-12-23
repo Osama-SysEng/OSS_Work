@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Env } from '../src/env';
 import type { RouteParams } from '../src/types';
 import { loadProvidersConfig } from '../src/config/providers';
+import { providerKeyLinks } from '../src/config/platforms';
 import { QuotaLedger } from '../src/router/quota-ledger';
 import { ModelRouter } from '../src/router/model-router';
 
@@ -97,6 +98,26 @@ describe('provider registry', () => {
     for (const provider of ['sensenova', 'deepseek', 'moonshot']) {
       expect(config.tiers.fast, `${provider} should be routable on the fast tier`).toContain(provider);
     }
+  });
+
+  it('links each key provider to its key creation page', async () => {
+    const expected: Record<string, string> = {
+      groq: 'https://console.groq.com/keys',
+      nim: 'https://build.nvidia.com/explore/discover',
+      cloudflare: 'https://dash.cloudflare.com/profile/api-tokens',
+      openrouter_free: 'https://openrouter.ai/keys',
+      gemini_flash: 'https://aistudio.google.com/apikey',
+      sensenova: 'https://platform.sensenova.cn',
+      deepseek: 'https://platform.deepseek.com/api_keys',
+      moonshot: 'https://platform.moonshot.cn/console/api-keys',
+    };
+    for (const [provider, url] of Object.entries(expected)) {
+      const links = await providerKeyLinks(provider);
+      expect(links.key_url, `${provider} key page`).toBe(url);
+      expect(links.signup_url, `${provider} signup page`).toBeTruthy();
+    }
+    // Session-backed providers have no key page; the UI must not show a dead link.
+    expect(await providerKeyLinks('opencode_zen')).toEqual({ key_url: null, signup_url: null });
   });
 });
 

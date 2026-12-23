@@ -1,9 +1,12 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { create } from 'zustand';
-import { Sparkles, ArrowUp, Plus, Globe2, Sun, Moon, Command, Code2, Layers3, Wand2, MessageSquare, ShieldCheck, Plug, X, KeyRound } from 'lucide-react';
+import { Sparkles, ArrowUp, Plus, Globe2, Sun, Moon, Command, Code2, Layers3, Wand2, MessageSquare, ShieldCheck, Plug, X, ExternalLink } from 'lucide-react';
 import './index.css';
 import './providers.css';
+import { LOCALES, localeDir, translate, type Locale } from './i18n';
+
+const STORED_LOCALE = (typeof localStorage !== 'undefined' ? localStorage.getItem('osw_locale') : null) as Locale | null;
 
 interface Message {
   id: string;
@@ -13,7 +16,7 @@ interface Message {
 
 interface ChatState {
   messages: Message[];
-  language: 'ar' | 'en';
+  language: Locale;
   theme: 'dark' | 'light';
   status: 'idle' | 'think' | 'build' | 'err';
   busy: boolean;
@@ -21,13 +24,13 @@ interface ChatState {
   clearMessages: () => void;
   setBusy: (busy: boolean) => void;
   setStatus: (status: ChatState['status']) => void;
-  toggleLanguage: () => void;
+  setLanguage: (language: Locale) => void;
   toggleTheme: () => void;
 }
 
 const useChatStore = create<ChatState>((set) => ({
   messages: [],
-  language: 'ar',
+  language: STORED_LOCALE && LOCALES.some((entry) => entry.id === STORED_LOCALE) ? STORED_LOCALE : 'ar',
   theme: 'dark',
   status: 'idle',
   busy: false,
@@ -35,7 +38,10 @@ const useChatStore = create<ChatState>((set) => ({
   clearMessages: () => set({ messages: [] }),
   setBusy: (busy) => set({ busy }),
   setStatus: (status) => set({ status }),
-  toggleLanguage: () => set((state) => ({ language: state.language === 'ar' ? 'en' : 'ar' })),
+  setLanguage: (language) => {
+    if (typeof localStorage !== 'undefined') localStorage.setItem('osw_locale', language);
+    set({ language });
+  },
   toggleTheme: () => set((state) => ({ theme: state.theme === 'dark' ? 'light' : 'dark' })),
 }));
 
@@ -123,12 +129,21 @@ interface ProviderRow {
   connected: boolean;
   source: 'account' | 'server' | null;
   key_env: string | null;
+  key_url: string | null;
+  signup_url: string | null;
   base_url: string;
   gateway: boolean;
   notes: string | null;
   connectable: boolean;
   tiers: string[];
   models: ProviderModel[];
+}
+
+interface ProjectRow {
+  id: string;
+  type: string;
+  state: string;
+  created_at: string;
 }
 
 function ParticleField({ state }: { state: ChatState['status'] }) {
@@ -235,7 +250,17 @@ async function streamChat(
     body: JSON.stringify({ message }),
   });
 
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (!response.ok) {
+    // Surface the server's own message; "HTTP 500" alone tells the person nothing.
+    let detail = '';
+    try {
+      const body = await response.json();
+      detail = body?.message || body?.error || '';
+    } catch {
+      detail = '';
+    }
+    throw new Error(detail || `HTTP ${response.status}`);
+  }
   if (!response.body) throw new Error('No response body');
 
   const reader = response.body.getReader();
@@ -279,6 +304,7 @@ function App() {
   const [answers, setAnswers] = React.useState<Record<string, string>>({});
   const [round, setRound] = React.useState(0);
   const [intakeScore, setIntakeScore] = React.useState<number | null>(null);
+  const [assumptions, setAssumptions] = React.useState<string[]>([]);
   const [projectId, setProjectId] = React.useState('');
   const [gateOpen, setGateOpen] = React.useState(false);
   const [editMode, setEditMode] = React.useState(false);
@@ -344,8 +370,45 @@ function App() {
 
   const connectedProviders = providers.filter((provider) => provider.connected).length;
 
+  const t = React.useCallback(
+    (key: string, vars?: Record<string, string | number>) => translate(state.language, key, vars),
+    [state.language],
+  );
+
+  const [projects, setProjects] = React.useState<ProjectRow[]>([]);
+
+  const loadProjects = React.useCallback(async () => {
+    try {
+      const response = await authedFetch('/api/v1/projects');
+      if (!response.ok) return;
+      const data = await response.json();
+      setProjects((data.projects ?? []) as ProjectRow[]);
+    } catch {
+      // The sidebar list is a convenience; chat keeps working without it.
+    }
+  }, []);
+
   React.useEffect(() => {
-    document.documentElement.dir = state.language === 'ar' ? 'rtl' : 'ltr';
+    void loadProjects();
+  }, [loadProjects]);
+
+  const openProject = async (id: string) => {
+    try {
+      const response = await authedFetch(`/api/v1/projects/${id}/plan`);
+      if (!response.ok) return;
+      const data = await response.json();
+      setProjectId(id);
+      setPlan(data.plan as PlanView);
+      setQuestions([]);
+      setGateOpen(false);
+      setOriginMessage(id.slice(0, 8));
+    } catch {
+      // The plan may not exist yet; nothing to open.
+    }
+  };
+
+  React.useEffect(() => {
+    document.documentElement.dir = localeDir(state.language);
     document.documentElement.lang = state.language;
     document.documentElement.dataset.theme = state.theme;
   }, [state.language, state.theme]);
@@ -367,6 +430,7 @@ function App() {
         const data = await response.json();
         setPlan(data.plan as PlanView);
         state.setStatus('build');
+        void loadProjects();
         return;
       }
       await new Promise((resolve) => setTimeout(resolve, 1500));
@@ -422,11 +486,18 @@ function App() {
       });
 
       if (assistantText) say(assistantText);
-    } catch {
+    } catch (error) {
       state.setStatus('err');
-      say(state.language === 'ar'
-        ? 'تعذر الاتصال بالخادم. يرجى المحاولة مرة أخرى.'
-        : 'Could not reach the server. Please try again.');
+      const detail = (error as Error)?.message ?? '';
+      const isHttpCode = /^HTTP \d+$/.test(detail);
+      const statusCode = isHttpCode ? detail.slice(5) : '';
+      if (detail && !isHttpCode) {
+        say(detail);
+      } else {
+        say(state.language === 'ar'
+          ? `تعذر إكمال الطلب${statusCode ? ` (رمز ${statusCode})` : ''}. حاول مرة أخرى.`
+          : `The request could not be completed${statusCode ? ` (${statusCode})` : ''}. Try again.`);
+      }
     } finally {
       state.setBusy(false);
       state.setStatus('idle');
@@ -443,7 +514,7 @@ function App() {
       const response = await fetch('/api/v1/intake', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Session-Token': token },
-        body: JSON.stringify({ message: originMessage, round: round + 1, answers }),
+        body: JSON.stringify({ message: originMessage, spec: draftSpec, round: round + 1, answers }),
       });
       const data = await response.json();
 
@@ -451,6 +522,8 @@ function App() {
 
       setDraftSpec(data.spec);
       setIntakeScore(data.score);
+      setAssumptions(Array.isArray(data.assumptions) ? data.assumptions : []);
+      void loadProjects();
 
       if (data.decision === 'start') {
         setQuestions([]);
@@ -512,6 +585,7 @@ function App() {
 
       setGateOpen(false);
       say(state.language === 'ar' ? 'تمت الموافقة على Gate A. بدأ التسليم والتخطيط.' : 'Gate A approved. Delivery and planning started.');
+      void loadProjects();
       await pollPlan(projectId);
     } catch {
       say(state.language === 'ar' ? 'تعذر تنفيذ قرار Gate A.' : 'Could not apply the Gate A decision.');
@@ -641,23 +715,36 @@ function App() {
   };
 
   const isAr = state.language === 'ar';
+  const stageIndex = gateOpen ? 2 : questions.length ? 1 : plan ? 3 : state.busy ? 4 : state.messages.length ? 1 : 0;
 
   return (
     <div className="app-shell">
       <header className="header">
         <div className="brand">
           <div className="brand-mark"><Layers3 size={22} /></div>
-          <span>OSS Work</span>
+          <div className="brand-text">
+            <span>OSS Work</span>
+            <small>{t('tagline')}</small>
+          </div>
         </div>
         <div className="header-actions">
-          <span className="model-chip"><i className={`status-dot ${connectedProviders > 0 ? '' : 'offline'}`} /> {connectedProviders > 0 ? (isAr ? `${connectedProviders} مزوّد متصل` : `${connectedProviders} connected`) : (isAr ? 'لا مزود متصل' : 'No provider yet')}</span>
-          <button className="icon-button" onClick={() => { setProvidersOpen(true); void loadProviders(); }} title={isAr ? 'المزودون' : 'Providers'}>
-            <Plug size={17} /> <span className="button-label">{isAr ? 'المزودون' : 'Providers'}</span>
+          <span className="model-chip"><i className={`status-dot ${connectedProviders > 0 ? '' : 'offline'}`} /> {connectedProviders > 0 ? t('providerCount', { n: connectedProviders }) : t('noProvider')}</span>
+          <button className="icon-button" onClick={() => { setProvidersOpen(true); void loadProviders(); }} title={t('providers')}>
+            <Plug size={17} /> <span className="button-label">{t('providers')}</span>
           </button>
-          <button className="icon-button" onClick={state.toggleLanguage} title="Toggle language">
-            <Globe2 size={17} /> {state.language === 'ar' ? 'EN' : 'ع'}
-          </button>
-          <button className="icon-button" onClick={state.toggleTheme} title="Toggle theme">
+          <label className="icon-button lang-select" title={t('language')}>
+            <Globe2 size={16} />
+            <select
+              aria-label={t('language')}
+              value={state.language}
+              onChange={(event) => state.setLanguage(event.target.value as Locale)}
+            >
+              {LOCALES.map((entry) => (
+                <option key={entry.id} value={entry.id}>{entry.label}</option>
+              ))}
+            </select>
+          </label>
+          <button className="icon-button" onClick={state.toggleTheme} title={t('theme')} aria-label={t('theme')}>
             {state.theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
           </button>
         </div>
@@ -670,18 +757,40 @@ function App() {
           setPlan(null);
           setGateOpen(false);
           setProjectId('');
+          setAssumptions([]);
         }}>
-          <Plus size={18} /> {isAr ? 'محادثة جديدة' : 'New conversation'} <kbd>⌘ K</kbd>
+          <Plus size={18} /> {t('newChat')} <kbd>⌘ K</kbd>
         </button>
-        <input className="search" placeholder={isAr ? 'بحث...' : 'Search...'} />
-        <div className="chat-history">
-          <small>{isAr ? 'المحادثة الحالية' : 'CURRENT CONVERSATION'}</small>
-          <div className="history-item"><MessageSquare size={16} /> {originMessage.slice(0, 28) || (isAr ? 'مساحة لأفكارك' : 'A space for your ideas')}</div>
-          {projectId && (
-            <div className="history-item" dir="ltr">{projectId.slice(0, 8)}</div>
-          )}
+        <input className="search" placeholder={t('search')} />
+        <div className="pipeline" aria-label={t('pipeline')}>
+          <small>{t('pipeline')}</small>
+          <ol>
+            {(['idea', 'spec', 'gate', 'plan', 'build', 'release'] as const).map((stage, index) => (
+              <li key={stage} className={index < stageIndex ? 'done' : index === stageIndex ? 'current' : ''}>
+                <i /> {t(`stage.${stage}`)}
+              </li>
+            ))}
+          </ol>
         </div>
-        <div className="sidebar-footer"><div className="avatar">OS</div><div><b>{isAr ? 'مساحة العمل المحلية' : 'Local workspace'}</b><small>{isAr ? 'خصوصيتك أولاً' : 'Built around your ideas'}</small></div><ShieldCheck size={17} /></div>
+        <div className="chat-history">
+          <small>{t('projects')}</small>
+          {projects.length === 0 && (
+            <div className="history-item"><MessageSquare size={16} /> {t('noProjects')}</div>
+          )}
+          {projects.slice(0, 6).map((project) => (
+            <button
+              key={project.id}
+              className={`history-item project-item ${project.id === projectId ? 'active' : ''}`}
+              onClick={() => void openProject(project.id)}
+              title={project.id}
+            >
+              <MessageSquare size={15} />
+              <span dir="ltr">{project.id.slice(0, 8)}</span>
+              <em>{project.type}</em>
+            </button>
+          ))}
+        </div>
+        <div className="sidebar-footer"><div className="avatar">OS</div><div><b>OSS Work</b><small>{t('tagline')}</small></div><ShieldCheck size={17} /></div>
       </aside>
 
       <main className="chat-area">
@@ -689,20 +798,26 @@ function App() {
           {state.messages.length === 0 && !questions.length && !plan && (
             <div className="welcome">
               <div className="hero-orbit"><div className="orbit-ring" /><div className="hero-cube"><Layers3 size={48} strokeWidth={1.2} /></div><span className="orbit-spark"><Sparkles size={16} /></span></div>
-              <span className="eyebrow">OSS WORK · AI WORKSPACE</span>
-              <h1>{isAr ? 'أفكار كبيرة. بداية بسيطة.' : 'Big ideas. A simple start.'}</h1>
-              <p>{isAr ? 'فكّر بصوت عالٍ. خطّط، صمّم، وابنِ مع وكيلك الذكي.' : 'Think out loud. Plan, design, and build with your AI agent.'}</p>
+              <span className="eyebrow">{t('hero.eyebrow')}</span>
+              <h1>{t('hero.title')}</h1>
+              <p>{t('hero.subtitle')}</p>
+              <div className="factory-stats">
+                <div><b>12</b><span>{t('stat.teams')}</span></div>
+                <div><b>13</b><span>{t('stat.stages')}</span></div>
+                <div><b>3</b><span>{t('stat.gates')}</span></div>
+                <div><b>{connectedProviders}</b><span>{t('stat.providers')}</span></div>
+              </div>
               <div className="suggestions">{[
-                { icon: <Code2 size={22} />, title: isAr ? 'ابنِ شيئاً جديداً' : 'Build something new', desc: isAr ? 'من الفكرة إلى خطة واضحة' : 'From an idea to a clear plan', text: isAr ? 'ساعدني في تخطيط تطبيق ويب جديد' : 'Help me plan a new web app' },
-                { icon: <Wand2 size={22} />, title: isAr ? 'طوّر فكرتك' : 'Explore an idea', desc: isAr ? 'زوايا جديدة واحتمالات أوسع' : 'Fresh angles. New possibilities.', text: isAr ? 'ساعدني على تطوير فكرة مشروعي' : 'Help me explore a project idea' },
-                { icon: <Command size={22} />, title: isAr ? 'حل مشكلة' : 'Solve a problem', desc: isAr ? 'فهم أعمق، خطوة بخطوة' : 'Get clarity, one step at a time', text: isAr ? 'أريد مساعدتك في فهم مشكلة برمجية' : 'Help me understand a coding problem' },
+                { icon: <Code2 size={22} />, title: t('sug1.title'), desc: t('sug1.desc'), text: isAr ? 'ساعدني في تخطيط تطبيق ويب جديد' : 'Help me plan a new web app' },
+                { icon: <Wand2 size={22} />, title: t('sug2.title'), desc: t('sug2.desc'), text: isAr ? 'ساعدني على تطوير فكرة مشروعي' : 'Help me explore a project idea' },
+                { icon: <Command size={22} />, title: t('sug3.title'), desc: t('sug3.desc'), text: isAr ? 'أريد مساعدتك في فهم مشكلة برمجية' : 'Help me understand a coding problem' },
               ].map(item => <button key={item.title} className="suggestion" onClick={() => setText(item.text)}>{item.icon}<b>{item.title}</b><span>{item.desc}</span><span className="suggestion-arrow">↗</span></button>)}</div>
             </div>
           )}
 
           {state.messages.map((message) => (
             <div key={message.id} className={`message ${message.role}`} dir="auto">
-              <div className="message-author">{message.role === 'assistant' ? <><Sparkles size={16} /> OSS Work</> : (isAr ? 'أنت' : 'You')}</div>
+              <div className="message-author">{message.role === 'assistant' ? <><Sparkles size={16} /> {t('agent')}</> : t('you')}</div>
               <div className="message-content">{message.text}</div>
             </div>
           ))}
@@ -710,8 +825,8 @@ function App() {
           {questions.length > 0 && (
             <section className="card" aria-label={isAr ? 'أسئلة النطاق' : 'Scope questions'}>
               <div className="card-head">
-                <h3>{isAr ? 'أسئلة قبل البناء' : 'Questions before the build'}</h3>
-                <span className="badge amber">{isAr ? `درجة الاكتمال ${intakeScore ?? 0}` : `Completeness ${intakeScore ?? 0}`}</span>
+                <h3>{t('questionsTitle')}</h3>
+                <span className="badge amber">{t('score', { n: intakeScore ?? 0 })}</span>
               </div>
               {questions.map((question) => (
                 <div key={question.id} className="question">
@@ -726,7 +841,7 @@ function App() {
                           onChange={() => setAnswers((prev) => ({ ...prev, [question.field]: option.value }))}
                         />
                         <span>{isAr ? option.label_ar : option.label_en}</span>
-                        {option.recommended && <em>{isAr ? 'مُوصى به' : 'Recommended'}</em>}
+                        {option.recommended && <em>{t('recommended')}</em>}
                         {option.reason && <small>{option.reason}</small>}
                       </label>
                     ))}
@@ -735,7 +850,7 @@ function App() {
               ))}
               <div className="card-actions">
                 <button className="primary" onClick={() => void submitAnswers()} disabled={state.busy}>
-                  {isAr ? 'متابعة' : 'Continue'}
+                  {t('continue')}
                 </button>
               </div>
             </section>
@@ -744,11 +859,12 @@ function App() {
           {gateOpen && draftSpec && (
             <section className="card" aria-label="Gate A">
               <div className="card-head">
-                <h3>{isAr ? 'Gate A: مراجعة المواصفات' : 'Gate A: Spec review'}</h3>
-                <span className="badge green">{isAr ? 'موافقة بشرية مطلوبة' : 'Human approval required'}</span>
+                <h3>{t('gateTitle')}</h3>
+                <span className="badge green">{t('stage.gate')}</span>
               </div>
 
               {!editMode ? (
+                <>
                 <dl className="spec">
                   <dt>{isAr ? 'الهدف' : 'Goal'}</dt><dd>{draftSpec.goal}</dd>
                   <dt>{isAr ? 'المستخدمون' : 'Users'}</dt><dd>{draftSpec.users || '—'}</dd>
@@ -758,14 +874,21 @@ function App() {
                   <dt>{isAr ? 'اللغات' : 'Languages'}</dt><dd>{draftSpec.languages.join(', ')}</dd>
                   <dt>{isAr ? 'النشر' : 'Deployment'}</dt><dd>{draftSpec.deployment_target}</dd>
                 </dl>
+                {assumptions.length > 0 && (
+                  <p className="notice">
+                    {t('assumptions')}
+                    {assumptions.map((item) => item.replace('assumed:', '').replace(/_/g, ' ')).join(isAr ? '، ' : ', ')}
+                  </p>
+                )}
+                </>
               ) : (
                 <div className="edit-grid">
                   <label>{isAr ? 'الهدف' : 'Goal'}<input value={editGoal} onChange={(event) => setEditGoal(event.target.value)} /></label>
                   <label>{isAr ? 'المستخدمون' : 'Users'}<input value={editUsers} onChange={(event) => setEditUsers(event.target.value)} /></label>
                   <label>{isAr ? 'الميزات (مفصولة بفاصلة)' : 'Features (comma separated)'}<input value={editFeatures} onChange={(event) => setEditFeatures(event.target.value)} /></label>
                   <div className="card-actions">
-                    <button onClick={saveEdits} disabled={state.busy}>{isAr ? 'حفظ التعديلات' : 'Save edits'}</button>
-                    <button onClick={() => setEditMode(false)}>{isAr ? 'إلغاء' : 'Cancel'}</button>
+                    <button onClick={saveEdits} disabled={state.busy}>{t('edit')}</button>
+                    <button onClick={() => setEditMode(false)}>{t('cancel')}</button>
                   </div>
                 </div>
               )}
@@ -773,10 +896,10 @@ function App() {
               {!editMode && (
                 <div className="card-actions">
                   <button className="primary" onClick={() => void decideGate('approve')} disabled={state.busy}>
-                    {isAr ? 'موافقة' : 'Approve'}
+                    {t('approve')}
                   </button>
-                  <button onClick={() => setEditMode(true)} disabled={state.busy}>{isAr ? 'تعديل' : 'Edit'}</button>
-                  <button className="danger" onClick={() => void decideGate('cancel')} disabled={state.busy}>{isAr ? 'إلغاء' : 'Cancel'}</button>
+                  <button onClick={() => setEditMode(true)} disabled={state.busy}>{t('edit')}</button>
+                  <button className="danger" onClick={() => void decideGate('cancel')} disabled={state.busy}>{t('cancel')}</button>
                 </div>
               )}
             </section>
@@ -786,17 +909,17 @@ function App() {
             <>
               <section className="card" aria-label={isAr ? 'الخطة' : 'Plan'}>
                 <div className="card-head">
-                  <h3>{isAr ? 'الخطة والعقود' : 'Plan and contracts'}</h3>
-                  <span className="badge green">{plan.tasks.length} {isAr ? 'مهمة' : 'tasks'}</span>
+                  <h3>{t('planTitle')}</h3>
+                  <span className="badge green">{plan.tasks.length} {t('tasks')}</span>
                 </div>
                 <div className="metrics">
-                  <div><b>{plan.eta_hours}</b><span>{isAr ? 'ساعة تقديرية' : 'estimated hours'}</span></div>
-                  <div><b>{plan.active_teams.length}</b><span>{isAr ? 'فرق نشطة' : 'active teams'}</span></div>
-                  <div><b>{plan.connection_plan.platforms.filter((row) => row.required).length}</b><span>{isAr ? 'اتصالات مطلوبة' : 'required connections'}</span></div>
+                  <div><b>{plan.eta_hours}</b><span>{t('hours')}</span></div>
+                  <div><b>{plan.active_teams.length}</b><span>{t('teams').replace(/[:：]\s*$/, '')}</span></div>
+                  <div><b>{plan.connection_plan.platforms.filter((row) => row.required).length}</b><span>{t('connections')}</span></div>
                 </div>
 
-                <p className="muted">{isAr ? 'الفرق النشطة: ' : 'Active teams: '}{plan.active_teams.join(', ')}</p>
-                <p className="muted">{isAr ? 'المسار الحرج: ' : 'Critical path: '}<span dir="ltr">{plan.critical_path.join(' → ')}</span></p>
+                <p className="muted">{t('teams')}{plan.active_teams.join(', ')}</p>
+                <p className="muted">{t('criticalPath')}<span dir="ltr">{plan.critical_path.join(' → ')}</span></p>
 
                 <div className="contracts">
                   {['spec.md', 'architecture.md', 'openapi.yaml', 'schema.sql', 'tasks.json', 'similar.json', 'license-verdicts.json'].map((name) => (
@@ -819,14 +942,10 @@ function App() {
 
               <section className="card" aria-label={isAr ? 'خطة الاتصال' : 'Connection plan'}>
                 <div className="card-head">
-                  <h3>{isAr ? 'Connect: خطة الاتصال' : 'Connect: connection plan'}</h3>
-                  <span className="badge green">{isAr ? 'بلا بطاقة دفع' : 'No payment card'}</span>
+                  <h3>{t('connectionTitle')}</h3>
+                  <span className="badge green">{t('noCard')}</span>
                 </div>
-                <p className="muted">
-                  {isAr
-                    ? 'كل صف يوضح المنصة والسبب والحدود المجانية. المنصات التي تحتاج بطاقة لا تُستخدم إطلاقاً.'
-                    : 'Each row shows the platform, why it is needed and its free limits. Card-gated platforms are never used.'}
-                </p>
+                <p className="muted">{t('connections')}</p>
 
                 {plan.connection_plan.platforms.map((row) => (
                   <div key={row.platform} className="connection-row">
@@ -878,7 +997,7 @@ function App() {
                 )}
 
                 <div className="card-actions">
-                  <button className="primary" onClick={() => void continueWithFallbacks()}>{isAr ? 'متابعة بالبدائل المجانية' : 'Continue with free fallbacks'}</button>
+                  <button className="primary" onClick={() => void continueWithFallbacks()}>{t('continueFree')}</button>
                 </div>
                 {notice && <p className="notice">{notice}</p>}
               </section>
@@ -886,7 +1005,7 @@ function App() {
           )}
 
           <div ref={chatEndRef} />
-          {state.busy && <div className="thinking" role="status"><Sparkles size={16} /> {isAr ? 'جارٍ التفكير' : 'Thinking'}<span>•••</span></div>}
+          {state.busy && <div className="thinking" role="status"><Sparkles size={16} /> {t('thinking')}<span>•••</span></div>}
         </div>
 
         <div className="composer-wrap">
@@ -896,23 +1015,23 @@ function App() {
               state.setBusy(false);
               state.setStatus('idle');
             }}>
-              {isAr ? 'إيقاف' : 'Stop'}
+              {t('stop')}
             </button>
           )}
           <textarea
             className="composer"
             dir="auto"
-            aria-label={isAr ? 'رسالتك للوكيل' : 'Message your agent'}
+            aria-label={t('placeholder')}
             value={text}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder={isAr ? 'اسأل، خطّط، أو ابدأ بفكرة…' : 'Ask, plan, or start with an idea…'}
+            placeholder={t('placeholder')}
             rows={1}
           />
           <button className="send-button" onClick={() => void sendMessage()} disabled={state.busy || !text.trim()}>
             <ArrowUp size={21} />
           </button>
-          <div className="composer-meta"><span><Globe2 size={13} /> {isAr ? 'تحدث بلغتك' : 'Speak your language'}</span><span>{isAr ? 'Enter للإرسال · Shift + Enter لسطر جديد' : 'Enter to send · Shift + Enter for a new line'}</span></div>
+          <div className="composer-meta"><span><Globe2 size={13} /> {t('speak')}</span><span>{t('sendHint')}</span></div>
         </div>
       </main>
 
@@ -922,63 +1041,69 @@ function App() {
           role="presentation"
           onClick={(event) => { if (event.target === event.currentTarget) setProvidersOpen(false); }}
         >
-          <section className="provider-modal" role="dialog" aria-modal="true" aria-label={isAr ? 'مزودو النماذج' : 'Model providers'}>
+          <section className="provider-modal" role="dialog" aria-modal="true" aria-label={t('providersTitle')}>
             <div className="provider-modal-head">
               <div>
-                <h2>{isAr ? 'مزودو النماذج' : 'Model providers'}</h2>
-                <p>{isAr ? 'حالة الموجّه الحقيقية. لا تُعرض المفاتيح أبداً.' : 'Live routing state. Keys are never displayed.'}</p>
+                <h2>{t('providersTitle')}</h2>
+                <p>{t('providersSub')}</p>
               </div>
-              <button className="icon-button" onClick={() => setProvidersOpen(false)} aria-label={isAr ? 'إغلاق' : 'Close'}>
+              <button className="icon-button" onClick={() => setProvidersOpen(false)} aria-label={t('cancel')}>
                 <X size={16} />
               </button>
             </div>
 
             {vaultAvailable === false && (
-              <div className="provider-note warn">
-                {isAr
-                  ? 'خزنة المفاتيح غير مفعّلة على الخادم. اضبط VAULT_KEY لتتمكن من حفظ مفتاحك.'
-                  : 'The key vault is not configured on the server. Set VAULT_KEY to store your own key.'}
-              </div>
+              <div className="provider-note warn">{t('vaultWarn')}</div>
             )}
             {providerNotice && <div className="provider-note" dir="auto">{providerNotice}</div>}
 
             <div className="provider-list">
               {providers.length === 0 && (
-                <p className="provider-empty">{isAr ? 'لا توجد بيانات بعد.' : 'Nothing loaded yet.'}</p>
+                <p className="provider-empty">{t('loadFailed')}</p>
               )}
               {providers.map((provider) => (
                 <article key={provider.id} className="provider-row">
                   <header>
                     <span className="provider-name"><i className={`status-dot ${provider.connected ? '' : 'offline'}`} />{provider.id}</span>
                     <span className={`badge ${provider.connected ? 'green' : ''}`}>
-                      {provider.connected
-                        ? (provider.source === 'account' ? (isAr ? 'مفتاحك' : 'your key') : (isAr ? 'مفتاح الخادم' : 'server key'))
-                        : (isAr ? 'غير متصل' : 'not connected')}
+                      {provider.connected ? (provider.source === 'account' ? t('yourKey') : t('serverKey')) : t('notConnected')}
                     </span>
                   </header>
                   <div className="provider-models" dir="ltr">{provider.models.map((model) => model.api_model).join(' · ')}</div>
                   {provider.notes && <small className="provider-notes" dir="auto">{provider.notes}</small>}
-                  {!provider.connected && provider.connectable && (
-                    <div className="provider-connect">
-                      <input
-                        type="password"
-                        dir="ltr"
-                        autoComplete="off"
-                        placeholder={isAr ? 'ألصق مفتاح المزود' : 'Paste the provider key'}
-                        value={keyDrafts[provider.id] ?? ''}
-                        onChange={(event) => setKeyDrafts((prev) => ({ ...prev, [provider.id]: event.target.value }))}
-                      />
-                      <button
-                        className="primary"
-                        onClick={() => void connectProvider(provider.id)}
-                        disabled={connectingId === provider.id || !(keyDrafts[provider.id] ?? '').trim()}
-                      >
-                        {connectingId === provider.id ? (isAr ? 'جارٍ التحقق' : 'Checking') : (isAr ? 'ربط' : 'Connect')}
-                      </button>
+                  {provider.key_env && (
+                    <div className="provider-keyrow">
+                      <div className="provider-links">
+                        {provider.key_url && (
+                          <a className="provider-key-link" href={provider.key_url} target="_blank" rel="noopener noreferrer">
+                            <ExternalLink size={12} /> {t('createKey')}
+                          </a>
+                        )}
+                        {provider.signup_url && (
+                          <a className="provider-signup" href={provider.signup_url} target="_blank" rel="noopener noreferrer">
+                            {t('signup')}
+                          </a>
+                        )}
+                      </div>
+                      <div className="provider-connect">
+                        <input
+                          type="password"
+                          dir="ltr"
+                          autoComplete="off"
+                          placeholder={provider.connectable ? t('paste') : provider.key_env}
+                          value={keyDrafts[provider.id] ?? ''}
+                          disabled={!provider.connectable}
+                          onChange={(event) => setKeyDrafts((prev) => ({ ...prev, [provider.id]: event.target.value }))}
+                        />
+                        <button
+                          className="primary"
+                          onClick={() => void connectProvider(provider.id)}
+                          disabled={!provider.connectable || connectingId === provider.id || !(keyDrafts[provider.id] ?? '').trim()}
+                        >
+                          {connectingId === provider.id ? t('checking') : t('connect')}
+                        </button>
+                      </div>
                     </div>
-                  )}
-                  {!provider.connected && !provider.connectable && provider.key_env && (
-                    <small className="provider-env" dir="ltr"><KeyRound size={12} /> {provider.key_env}</small>
                   )}
                 </article>
               ))}

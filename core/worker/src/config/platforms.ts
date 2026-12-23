@@ -609,3 +609,38 @@ export async function loadPlatformsConfig(): Promise<PlatformsConfig> {
   cachedConfig = { platforms };
   return cachedConfig;
 }
+
+/**
+ * Router provider ids that are also model-provider platforms in the registry.
+ * The two names differ where the router splits a platform (Gemini Flash models
+ * live under the Gemini platform; the OpenRouter gateway is a spare).
+ */
+export const PROVIDER_PLATFORM_IDS: Record<string, string> = {
+  groq: 'groq',
+  nim: 'nim',
+  cloudflare: 'cloudflare',
+  openrouter_free: 'openrouter',
+  gemini_flash: 'gemini',
+  sensenova: 'sensenova',
+  deepseek: 'deepseek',
+  moonshot: 'moonshot',
+};
+
+/**
+ * Where to create or fetch a key for a router provider. Returns null when the
+ * provider has no signup flow (session-backed, or not in the registry), so the
+ * UI never shows a dead link.
+ */
+export async function providerKeyLinks(
+  providerId: string,
+): Promise<{ key_url: string | null; signup_url: string | null }> {
+  const platformId = PROVIDER_PLATFORM_IDS[providerId];
+  if (!platformId) return { key_url: null, signup_url: null };
+
+  const config = await loadPlatformsConfig();
+  const platform = config.platforms[platformId];
+  return {
+    key_url: platform?.key_url ?? null,
+    signup_url: platform?.signup_url ?? null,
+  };
+}

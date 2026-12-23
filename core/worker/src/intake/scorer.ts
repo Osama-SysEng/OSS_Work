@@ -352,7 +352,12 @@ export function scoreSpec(spec: ProjectSpec, round = 0): IntakeResult {
   if (hasList(spec.success_criteria)) score += INTAKE_WEIGHTS.success;
   else missing.push('success_criteria');
 
-  const decision: IntakeDecision = score >= 85 ? 'start' : score >= 60 ? 'ask' : 'interview';
+  // Rounds are finite. After the last round the interview must end even when the
+  // score is still below the start threshold; the remaining gaps are recorded as
+  // explicit assumptions for Gate A instead of leaving the person with no
+  // questions and no next step.
+  const exhausted = round >= 3;
+  const decision: IntakeDecision = score >= 85 || exhausted ? 'start' : score >= 60 ? 'ask' : 'interview';
 
   // At most three questions per turn; after three rounds we stop asking and
   // record explicit assumptions for Gate A.

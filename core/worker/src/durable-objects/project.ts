@@ -6,12 +6,33 @@ export class ProjectDurableObject extends DurableObject<Env> {
   private state: DurableObjectState;
   override env: Env;
   private projectState: ProjectState | null = null;
-  private eventCounter = 0;
+  // Restored from storage on first use. A Durable Object can hibernate and be
+  // re-created, and an in-memory counter would then reuse event ids that already
+  // exist in D1 (job_id + event_id is the primary key).
+  private eventCounter: number | null = null;
 
   constructor(state: DurableObjectState, env: Env) {
     super(state, env);
     this.state = state;
     this.env = env;
+  }
+
+  private async nextEventId(): Promise<number> {
+    if (this.eventCounter === null) {
+      const stored = await this.state.storage.get('event_counter');
+      this.eventCounter = typeof stored === 'number' ? stored : 0;
+    }
+    this.eventCounter += 1;
+    await this.state.storage.put('event_counter', this.eventCounter);
+    return this.eventCounter;
+  }
+
+  private async currentEventId(): Promise<number> {
+    if (this.eventCounter === null) {
+      const stored = await this.state.storage.get('event_counter');
+      this.eventCounter = typeof stored === 'number' ? stored : 0;
+    }
+    return this.eventCounter;
   }
 
   async initialize(project: Project, spec: ProjectSpec): Promise<void> {
@@ -48,35 +69,41 @@ export class ProjectDurableObject extends DurableObject<Env> {
   }
 
   async appendEvent(event: { type: string; json?: unknown; [key: string]: unknown }): Promise<void> {
-    this.eventCounter++;
+    const eventId = await this.nextEventId();
     const fullEvent: ProjectEvent = {
-      event_id: this.eventCounter,
+      event_id: eventId,
       created_at: new Date().toISOString(),
       ...event,
       type: event.type,
       json: event.json ?? event,
     };
 
-    await this.state.storage.put(`event:${this.eventCounter}`, fullEvent);
+    await this.state.storage.put(`event:${eventId}`, fullEvent);
 
-    // Also store in D1 for persistence
-    await this.env.DB.prepare(`
-      INSERT INTO events (job_id, event_id, type, json, created_at)
-      VALUES (?, ?, ?, ?, ?)
-    `).bind(
-      this.projectState?.project.id || 'unknown',
-      this.eventCounter,
-      event.type,
-      JSON.stringify(event),
-      fullEvent.created_at
-    ).run();
+    // D1 is a mirror for queries; the Durable Object storage above is the source
+    // of truth, so a mirror failure is logged instead of breaking the stage.
+    try {
+      await this.env.DB.prepare(`
+        INSERT OR REPLACE INTO events (job_id, event_id, type, json, created_at)
+        VALUES (?, ?, ?, ?, ?)
+      `).bind(
+        this.projectState?.project.id || 'unknown',
+        eventId,
+        event.type,
+        JSON.stringify(event),
+        fullEvent.created_at
+      ).run();
+    } catch (error) {
+      console.error('[project] D1 event mirror failed; event kept in DO storage', error);
+    }
   }
 
   async getEvents(afterId?: number): Promise<ProjectEvent[]> {
     const events: ProjectEvent[] = [];
     const startId = afterId || 0;
+    const lastId = await this.currentEventId();
 
-    for (let i = startId + 1; i <= this.eventCounter; i++) {
+    for (let i = startId + 1; i <= lastId; i++) {
       const event = await this.state.storage.get(`event:${i}`) as ProjectEvent | null;
       if (event) events.push(event);
     }
