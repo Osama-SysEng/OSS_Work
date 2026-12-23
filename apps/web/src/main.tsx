@@ -149,10 +149,13 @@ function ParticleField({ state }: { state: ChatState['status'] }) {
   );
 }
 
-async function ensureSessionToken(): Promise<string> {
-  const existing = localStorage.getItem('osv_session');
-  if (existing) return existing;
+// A session token is only reused after the server accepts it. A stale token
+// (for example after the local server reset its state) is replaced instead of
+// turning every request into a 401.
+let sessionCache: { token: string; checkedAt: number } = { token: '', checkedAt: 0 };
+const SESSION_RECHECK_MS = 30_000;
 
+async function createSessionToken(): Promise<string> {
   try {
     const response = await fetch('/api/v1/auth/dev-session', { method: 'POST' });
     if (!response.ok) return '';
@@ -163,6 +166,47 @@ async function ensureSessionToken(): Promise<string> {
   } catch {
     return '';
   }
+}
+
+async function ensureSessionToken(): Promise<string> {
+  const now = Date.now();
+  if (sessionCache.token && now - sessionCache.checkedAt < SESSION_RECHECK_MS) {
+    return sessionCache.token;
+  }
+
+  const existing = localStorage.getItem('osv_session');
+  if (existing) {
+    try {
+      const check = await fetch('/api/v1/auth/me', { headers: { 'X-Session-Token': existing } });
+      if (check.ok) {
+        sessionCache = { token: existing, checkedAt: now };
+        return existing;
+      }
+    } catch {
+      // Offline: fall through and try to mint a session.
+    }
+    localStorage.removeItem('osv_session');
+  }
+
+  const token = await createSessionToken();
+  sessionCache = { token, checkedAt: token ? now : 0 };
+  return token;
+}
+
+function forgetSession() {
+  sessionCache = { token: '', checkedAt: 0 };
+  localStorage.removeItem('osv_session');
+}
+
+/** Authenticated fetch that replaces a rejected session once and retries. */
+async function authedFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  headers.set('X-Session-Token', await ensureSessionToken());
+  const response = await fetch(path, { ...init, headers });
+  if (response.status !== 401) return response;
+  forgetSession();
+  headers.set('X-Session-Token', await ensureSessionToken());
+  return fetch(path, { ...init, headers });
 }
 
 function parseSseBlock(block: string): { event: string; data: any } | null {
@@ -183,12 +227,11 @@ function parseSseBlock(block: string): { event: string; data: any } | null {
 
 async function streamChat(
   message: string,
-  token: string,
   onEvent: (event: string, data: any) => void,
 ): Promise<void> {
-  const response = await fetch('/api/v1/chat/stream', {
+  const response = await authedFetch('/api/v1/chat/stream', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Session-Token': token },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ message }),
   });
 
@@ -257,10 +300,7 @@ function App() {
 
   const loadProviders = React.useCallback(async () => {
     try {
-      const token = await ensureSessionToken();
-      const response = await fetch('/api/v1/connections/providers', {
-        headers: { 'X-Session-Token': token },
-      });
+      const response = await authedFetch('/api/v1/connections/providers');
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
       setProviders((data.providers ?? []) as ProviderRow[]);
@@ -283,10 +323,9 @@ function App() {
     setConnectingId(id);
     setProviderNotice('');
     try {
-      const token = await ensureSessionToken();
-      const response = await fetch(`/api/v1/connections/${id}/complete`, {
+      const response = await authedFetch(`/api/v1/connections/${id}/complete`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Session-Token': token },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ api_key: apiKey }),
       });
       const data = await response.json().catch(() => ({} as { message?: string }));
@@ -373,10 +412,9 @@ function App() {
     setText('');
 
     try {
-      const token = await ensureSessionToken();
       let assistantText = '';
 
-      await streamChat(value, token, (event, data) => {
+      await streamChat(value, (event, data) => {
         if (event === 'delta' && data.text) assistantText += data.text;
         if (event === 'error') assistantText = data.message || 'The AI provider is unavailable.';
         if (event === 'status' && data.stage) state.setStatus('think');
