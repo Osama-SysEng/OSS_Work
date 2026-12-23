@@ -60,7 +60,7 @@ describe('Unicode chat transport (mocked provider, not live model verification)'
     const { post, entries } = setup();
     const stream = await (await post('مرحبا', endpoint)).text();
     expect(stream).toContain('MODEL_UNAVAILABLE');
-    expect(stream).toContain('لم يتم إعداد مزود');
+    expect(stream).toContain('لا يوجد مزود نموذج متصل');
     expect(stream).toContain('"state":"failed"');
     expect(stream).not.toContain('"state":"completed"');
     expect(entries.get('messages:acc_test:conversation')).toHaveLength(1);

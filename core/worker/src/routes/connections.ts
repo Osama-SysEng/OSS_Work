@@ -3,6 +3,7 @@ import { HTTPException } from 'hono/http-exception';
 import { v4 as uuidv4 } from 'uuid';
 import type { Env } from '../env.ts';
 import { loadPlatformsConfig } from '../config/platforms';
+import { loadProvidersConfig } from '../config/providers';
 import { isVaultAvailable } from '../security/vault';
 
 export const connectionRoutes = new Hono<{ Bindings: Env }>();
@@ -20,6 +21,62 @@ connectionRoutes.get('/', async (c) => {
   const connections = await accountStub.getConnections(session.accountId);
 
   return c.json({ connections });
+});
+
+// List model providers the router can use, with connection state.
+//
+// A provider is "connected" when the account stored its own key in the vault or
+// the deployer set the matching secret. The response never includes a key, only
+// where it came from, so the UI can show the truth instead of guessing.
+connectionRoutes.get('/providers', async (c) => {
+  const env = c.env;
+  const session = await getSession(c);
+  if (!session) {
+    throw new HTTPException(401, { message: 'Authentication required' });
+  }
+
+  const config = await loadProvidersConfig(env);
+  const vaultAvailable = isVaultAvailable(env);
+  const accountStub = env.ACCOUNT_DO.get(env.ACCOUNT_DO.idFromName(session.accountId));
+
+  const providers = await Promise.all(
+    Object.entries(config.providers).map(async ([id, provider]) => {
+      const envKey = provider.key_env
+        ? (env as unknown as Record<string, unknown>)[provider.key_env]
+        : undefined;
+      const keyFromServer = typeof envKey === 'string' && envKey.length > 0;
+
+      let keyFromAccount = false;
+      if (vaultAvailable) {
+        try {
+          keyFromAccount = Boolean(await accountStub.getProviderKey(session.accountId, id));
+        } catch {
+          keyFromAccount = false;
+        }
+      }
+
+      return {
+        id,
+        connected: keyFromAccount || keyFromServer,
+        source: keyFromAccount ? 'account' : keyFromServer ? 'server' : null,
+        key_env: provider.key_env ?? null,
+        base_url: provider.base_url,
+        gateway: provider.gateway === true,
+        notes: provider.notes ?? null,
+        // Only a provider that takes an API key can be connected from the UI.
+        connectable: Boolean(provider.key_env) && vaultAvailable,
+        tiers: [...new Set(provider.models.flatMap((model) => model.tier))],
+        models: provider.models.map((model) => ({
+          id: model.id,
+          api_model: model.api_model ?? model.id,
+          tier: model.tier,
+          context: model.context,
+        })),
+      };
+    }),
+  );
+
+  return c.json({ vault_available: vaultAvailable, providers });
 });
 
 // Start connection (OAuth, key paste, or browser session)
@@ -260,6 +317,47 @@ async function validateApiKey(platform: string, apiKey: string, env: Env): Promi
     case 'cloudflare':
       try {
         const res = await fetch('https://api.cloudflare.com/client/v4/accounts', {
+          headers: { Authorization: `Bearer ${apiKey}` },
+        });
+        return res.ok;
+      } catch {
+        return false;
+      }
+    case 'sensenova': {
+      // SenseNova's compatible-mode endpoint does not reliably expose /models,
+      // so the key is probed with a one-token chat completion. Only a rejected
+      // key (401/403) or a provider outage counts as invalid; a model or quota
+      // complaint still proves the key itself was accepted.
+      const config = await loadProvidersConfig(env);
+      const probeModel = config.providers.sensenova?.models[0]?.api_model ?? 'sensenova-6.9-flash';
+      const base = (env.SENSENOVA_BASE_URL ?? 'https://api.sensenova.cn/compatible-mode/v1').replace(/\/+$/, '');
+      try {
+        const res = await fetch(`${base}/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+          body: JSON.stringify({
+            model: probeModel,
+            messages: [{ role: 'user', content: 'ping' }],
+            max_tokens: 1,
+          }),
+        });
+        return res.status !== 401 && res.status !== 403 && res.status < 500;
+      } catch {
+        return false;
+      }
+    }
+    case 'deepseek':
+      try {
+        const res = await fetch('https://api.deepseek.com/v1/models', {
+          headers: { Authorization: `Bearer ${apiKey}` },
+        });
+        return res.ok;
+      } catch {
+        return false;
+      }
+    case 'moonshot':
+      try {
+        const res = await fetch('https://api.moonshot.cn/v1/models', {
           headers: { Authorization: `Bearer ${apiKey}` },
         });
         return res.ok;

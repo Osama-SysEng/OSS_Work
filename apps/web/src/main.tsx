@@ -1,8 +1,9 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { create } from 'zustand';
-import { Sparkles, ArrowUp, Plus, Globe2, Sun, Moon, Command, Code2, Layers3, Wand2, MessageSquare, ShieldCheck } from 'lucide-react';
+import { Sparkles, ArrowUp, Plus, Globe2, Sun, Moon, Command, Code2, Layers3, Wand2, MessageSquare, ShieldCheck, Plug, X, KeyRound } from 'lucide-react';
 import './index.css';
+import './providers.css';
 
 interface Message {
   id: string;
@@ -109,6 +110,26 @@ interface PlanView {
 }
 
 type ConnectionMode = { kind: 'url'; url: string } | { kind: 'api_key'; keyUrl?: string } | { kind: 'browser'; url: string } | { kind: 'note'; text: string };
+
+interface ProviderModel {
+  id: string;
+  api_model: string;
+  tier: string[];
+  context: number;
+}
+
+interface ProviderRow {
+  id: string;
+  connected: boolean;
+  source: 'account' | 'server' | null;
+  key_env: string | null;
+  base_url: string;
+  gateway: boolean;
+  notes: string | null;
+  connectable: boolean;
+  tiers: string[];
+  models: ProviderModel[];
+}
 
 function ParticleField({ state }: { state: ChatState['status'] }) {
   return (
@@ -225,6 +246,64 @@ function App() {
   const [connectionModes, setConnectionModes] = React.useState<Record<string, ConnectionMode>>({});
   const [apiKeys, setApiKeys] = React.useState<Record<string, string>>({});
   const [notice, setNotice] = React.useState('');
+
+  // Model providers: the real routing list, with its connection state.
+  const [providers, setProviders] = React.useState<ProviderRow[]>([]);
+  const [providersOpen, setProvidersOpen] = React.useState(false);
+  const [vaultAvailable, setVaultAvailable] = React.useState<boolean | null>(null);
+  const [providerNotice, setProviderNotice] = React.useState('');
+  const [keyDrafts, setKeyDrafts] = React.useState<Record<string, string>>({});
+  const [connectingId, setConnectingId] = React.useState('');
+
+  const loadProviders = React.useCallback(async () => {
+    try {
+      const token = await ensureSessionToken();
+      const response = await fetch('/api/v1/connections/providers', {
+        headers: { 'X-Session-Token': token },
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      setProviders((data.providers ?? []) as ProviderRow[]);
+      setVaultAvailable(Boolean(data.vault_available));
+    } catch {
+      setProviders([]);
+      setProviderNotice(state.language === 'ar'
+        ? 'تعذّر تحميل حالة المزودين الآن.'
+        : 'Could not load provider status right now.');
+    }
+  }, [state.language]);
+
+  React.useEffect(() => {
+    void loadProviders();
+  }, [loadProviders]);
+
+  const connectProvider = async (id: string) => {
+    const apiKey = (keyDrafts[id] ?? '').trim();
+    if (!apiKey) return;
+    setConnectingId(id);
+    setProviderNotice('');
+    try {
+      const token = await ensureSessionToken();
+      const response = await fetch(`/api/v1/connections/${id}/complete`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Session-Token': token },
+        body: JSON.stringify({ api_key: apiKey }),
+      });
+      const data = await response.json().catch(() => ({} as { message?: string }));
+      if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`);
+      setKeyDrafts((prev) => ({ ...prev, [id]: '' }));
+      setProviderNotice(state.language === 'ar'
+        ? `تم ربط ${id} بنجاح.`
+        : `${id} connected successfully.`);
+      await loadProviders();
+    } catch (error) {
+      setProviderNotice((error as Error).message);
+    } finally {
+      setConnectingId('');
+    }
+  };
+
+  const connectedProviders = providers.filter((provider) => provider.connected).length;
 
   React.useEffect(() => {
     document.documentElement.dir = state.language === 'ar' ? 'rtl' : 'ltr';
@@ -533,7 +612,10 @@ function App() {
           <span>OSS Work</span>
         </div>
         <div className="header-actions">
-          <span className="model-chip"><i className="status-dot offline" /> {isAr ? 'بيئة محلية' : 'Local workspace'}</span>
+          <span className="model-chip"><i className={`status-dot ${connectedProviders > 0 ? '' : 'offline'}`} /> {connectedProviders > 0 ? (isAr ? `${connectedProviders} مزوّد متصل` : `${connectedProviders} connected`) : (isAr ? 'لا مزود متصل' : 'No provider yet')}</span>
+          <button className="icon-button" onClick={() => { setProvidersOpen(true); void loadProviders(); }} title={isAr ? 'المزودون' : 'Providers'}>
+            <Plug size={17} /> <span className="button-label">{isAr ? 'المزودون' : 'Providers'}</span>
+          </button>
           <button className="icon-button" onClick={state.toggleLanguage} title="Toggle language">
             <Globe2 size={17} /> {state.language === 'ar' ? 'EN' : 'ع'}
           </button>
@@ -795,6 +877,77 @@ function App() {
           <div className="composer-meta"><span><Globe2 size={13} /> {isAr ? 'تحدث بلغتك' : 'Speak your language'}</span><span>{isAr ? 'Enter للإرسال · Shift + Enter لسطر جديد' : 'Enter to send · Shift + Enter for a new line'}</span></div>
         </div>
       </main>
+
+      {providersOpen && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={(event) => { if (event.target === event.currentTarget) setProvidersOpen(false); }}
+        >
+          <section className="provider-modal" role="dialog" aria-modal="true" aria-label={isAr ? 'مزودو النماذج' : 'Model providers'}>
+            <div className="provider-modal-head">
+              <div>
+                <h2>{isAr ? 'مزودو النماذج' : 'Model providers'}</h2>
+                <p>{isAr ? 'حالة الموجّه الحقيقية. لا تُعرض المفاتيح أبداً.' : 'Live routing state. Keys are never displayed.'}</p>
+              </div>
+              <button className="icon-button" onClick={() => setProvidersOpen(false)} aria-label={isAr ? 'إغلاق' : 'Close'}>
+                <X size={16} />
+              </button>
+            </div>
+
+            {vaultAvailable === false && (
+              <div className="provider-note warn">
+                {isAr
+                  ? 'خزنة المفاتيح غير مفعّلة على الخادم. اضبط VAULT_KEY لتتمكن من حفظ مفتاحك.'
+                  : 'The key vault is not configured on the server. Set VAULT_KEY to store your own key.'}
+              </div>
+            )}
+            {providerNotice && <div className="provider-note" dir="auto">{providerNotice}</div>}
+
+            <div className="provider-list">
+              {providers.length === 0 && (
+                <p className="provider-empty">{isAr ? 'لا توجد بيانات بعد.' : 'Nothing loaded yet.'}</p>
+              )}
+              {providers.map((provider) => (
+                <article key={provider.id} className="provider-row">
+                  <header>
+                    <span className="provider-name"><i className={`status-dot ${provider.connected ? '' : 'offline'}`} />{provider.id}</span>
+                    <span className={`badge ${provider.connected ? 'green' : ''}`}>
+                      {provider.connected
+                        ? (provider.source === 'account' ? (isAr ? 'مفتاحك' : 'your key') : (isAr ? 'مفتاح الخادم' : 'server key'))
+                        : (isAr ? 'غير متصل' : 'not connected')}
+                    </span>
+                  </header>
+                  <div className="provider-models" dir="ltr">{provider.models.map((model) => model.api_model).join(' · ')}</div>
+                  {provider.notes && <small className="provider-notes" dir="auto">{provider.notes}</small>}
+                  {!provider.connected && provider.connectable && (
+                    <div className="provider-connect">
+                      <input
+                        type="password"
+                        dir="ltr"
+                        autoComplete="off"
+                        placeholder={isAr ? 'ألصق مفتاح المزود' : 'Paste the provider key'}
+                        value={keyDrafts[provider.id] ?? ''}
+                        onChange={(event) => setKeyDrafts((prev) => ({ ...prev, [provider.id]: event.target.value }))}
+                      />
+                      <button
+                        className="primary"
+                        onClick={() => void connectProvider(provider.id)}
+                        disabled={connectingId === provider.id || !(keyDrafts[provider.id] ?? '').trim()}
+                      >
+                        {connectingId === provider.id ? (isAr ? 'جارٍ التحقق' : 'Checking') : (isAr ? 'ربط' : 'Connect')}
+                      </button>
+                    </div>
+                  )}
+                  {!provider.connected && !provider.connectable && provider.key_env && (
+                    <small className="provider-env" dir="ltr"><KeyRound size={12} /> {provider.key_env}</small>
+                  )}
+                </article>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

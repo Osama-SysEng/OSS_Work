@@ -68,7 +68,9 @@ export class ModelRouter {
           provider: providerId,
           context: model.context,
           modalities: model.modalities || ['text'],
-          languages: ['en', 'ar'], // Default, would be model-specific
+          // Models in this fleet are multilingual; a model entry can narrow the
+          // list when it is documented to support fewer languages.
+          languages: model.languages ?? ['en', 'ar', 'zh', 'ja', 'fr', 'es', 'ko', 'ru', 'tr', 'hi', 'de', 'pt'],
           json_reliability: 0.8, // Default prior
           tool_use: true,
           quota_unit: provider.limits?.neurons_per_day ? 'neurons' : 'tokens',
@@ -162,10 +164,24 @@ export class ModelRouter {
     // fail fast so a bad key or an invalid request cannot masquerade as an
     // outage or trigger a pointless provider switch.
     let lastError: ProviderCallError | null = null;
+    let skippedUnconfigured = 0;
     while (ordered.length > 0) {
       const chosen = ordered[0]!;
+      // A provider that declares a key env but has no key at all (neither the
+      // account's vault key nor the deployer's secret) is not connected yet.
+      // The same holds for session-backed providers without a session key.
+      // Skipping them keeps one unconnected provider from turning every chat
+      // into an auth failure. A key that exists but is rejected still fails fast.
+      const providerConfig = this.config?.providers[chosen.provider];
+      const needsCredential = Boolean(providerConfig?.key_env) || providerConfig?.via === 'opencode_session';
+      const apiKey = await this.resolveProviderKey(chosen.provider);
+      if (!apiKey && needsCredential) {
+        skippedUnconfigured += 1;
+        ordered = ordered.filter((candidate) => candidate.provider !== chosen.provider);
+        continue;
+      }
       try {
-        const result = await this.callModel(chosen, params);
+        const result = await this.callModel(chosen, params, apiKey);
         const callId = crypto.randomUUID();
         this.callHistory.set(callId, {
           ranked: scored,
@@ -196,6 +212,11 @@ export class ModelRouter {
       }
     }
 
+    if (!lastError) {
+      throw new Error(
+        `No provider for tier ${params.tier} is connected: ${skippedUnconfigured} candidate(s) have no API key`,
+      );
+    }
     throw lastError ?? new Error('No candidate available');
   }
 
@@ -326,23 +347,19 @@ export class ModelRouter {
     return scored.sort((a, b) => b.score - a.score);
   }
 
-  private async callModel(chosen: RankedCandidate, params: RouteParams): Promise<ModelCallResult> {
+  private async callModel(chosen: RankedCandidate, params: RouteParams, providedKey?: string): Promise<ModelCallResult> {
     const providerConfig = this.config?.providers[chosen.provider];
     if (!providerConfig) throw new Error(`Provider ${chosen.provider} not found`);
 
     // Prefer the account's own key from its per-account vault so each account
     // spends its own quota; fall back to the deployer's shared secret only when
     // the account has not connected this provider.
-    let apiKey: string | undefined;
-    if (this.keyResolver) {
-      apiKey = await this.keyResolver.resolve(chosen.provider);
-    }
-    if (!apiKey) {
-      apiKey = this.getApiKey(providerConfig.key_env);
-    }
+    const apiKey = providedKey ?? (await this.resolveProviderKey(chosen.provider));
     if (!apiKey && providerConfig.key_env) {
       throw new ProviderCallError({ kind: 'auth', provider: chosen.provider, model: chosen.model });
     }
+    // The routing id is internal; the provider only understands its own id.
+    const apiModel = this.apiModelId(chosen.provider, chosen.model);
 
     const startTime = Date.now();
     let response: unknown;
@@ -351,8 +368,8 @@ export class ModelRouter {
 
     try {
       // Build request based on provider
-      const requestBody = this.buildRequest(chosen, params);
-      const url = this.buildUrl(providerConfig, chosen.model);
+      const requestBody = this.buildRequest(chosen, params, apiModel);
+      const url = this.buildUrl(providerConfig, apiModel, apiKey);
       const headers = this.buildHeaders(providerConfig, apiKey);
       const timeoutMs = this.config?.router.timeout_ms ?? 30_000;
 
@@ -413,6 +430,21 @@ export class ModelRouter {
     return this.env[keyEnv as keyof Env] as string | undefined;
   }
 
+  /** The account's own key first, then the deployer's shared secret. */
+  private async resolveProviderKey(providerId: string): Promise<string | undefined> {
+    const providerConfig = this.config?.providers[providerId];
+    if (!providerConfig) return undefined;
+    let apiKey = this.keyResolver ? await this.keyResolver.resolve(providerId) : undefined;
+    if (!apiKey) apiKey = this.getApiKey(providerConfig.key_env);
+    return apiKey;
+  }
+
+  /** The provider's real API model id, falling back to the routing id. */
+  private apiModelId(providerId: string, modelId: string): string {
+    const model = this.config?.providers[providerId]?.models.find((entry) => entry.id === modelId);
+    return model?.api_model ?? modelId;
+  }
+
   /** Replaces ${ENV_VAR} placeholders in a URL with values from env. */
   private resolvePlaceholders(url: string): string {
     return url.replace(/\$\{([A-Z0-9_]+)\}/g, (_match, name: string) => {
@@ -421,16 +453,17 @@ export class ModelRouter {
     });
   }
 
-  private buildUrl(provider: any, modelId: string): string {
+  private buildUrl(provider: any, apiModel: string, apiKey?: string): string {
     const base = this.resolvePlaceholders(provider.base_url);
 
     // Cloudflare Workers AI: .../ai/run/<model>
     if (base.includes('/ai/run')) {
-      return `${base}/${modelId}`;
+      return `${base}/${apiModel}`;
     }
-    // Google Gemini
+    // Google Gemini: the key goes on the URL, so prefer the account's key.
     if (base.includes('generativelanguage')) {
-      return `${base}/models/${modelId}:generateContent?key=${this.env.GEMINI_API_KEY}`;
+      const key = apiKey ?? this.env.GEMINI_API_KEY;
+      return `${base}/models/${apiModel}:generateContent?key=${key}`;
     }
     // OpenAI-compatible endpoints (groq, nvidia nim, openrouter, freellmapi,
     // and any future gateway). Their base ends in a version path such as /v1 or
@@ -462,7 +495,7 @@ export class ModelRouter {
     return headers;
   }
 
-  private buildRequest(chosen: RankedCandidate, params: RouteParams): any {
+  private buildRequest(chosen: RankedCandidate, params: RouteParams, apiModel: string): any {
     const providerConfig = this.config?.providers[chosen.provider];
 
     // When the caller supplies conversation turns, send them verbatim; otherwise
@@ -474,7 +507,7 @@ export class ModelRouter {
     const messages = [{ role: 'system' as const, content: this.getSystemPrompt(params) }, ...conversation];
 
     const baseRequest: any = {
-      model: chosen.model,
+      model: apiModel,
       messages,
       temperature: params.outputFormat === 'json' ? 0.2 : 0.4,
       max_tokens: params.estimatedOutputTokens,

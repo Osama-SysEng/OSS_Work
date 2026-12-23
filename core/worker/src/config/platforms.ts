@@ -80,6 +80,38 @@ export async function loadPlatformsConfig(): Promise<PlatformsConfig> {
       notes: 'Prompts may be used for training; free list rotates',
       category: 'model_provider',
     }),
+    sensenova: platform({
+      auth_method: 'api_key',
+      key_url: 'https://platform.sensenova.cn',
+      needs_card: false,
+      free_tier: 'Trial credits vary by account; no permanent free tier assumed',
+      automation_allowed: true,
+      signup_url: 'https://platform.sensenova.cn',
+      probe: 'GET /models',
+      notes: 'OpenAI-compatible endpoint; multilingual, including Arabic and Chinese',
+      category: 'model_provider',
+    }),
+    deepseek: platform({
+      auth_method: 'api_key',
+      key_url: 'https://platform.deepseek.com/api_keys',
+      needs_card: false,
+      free_tier: 'Paid per token; no free tier assumed',
+      automation_allowed: true,
+      signup_url: 'https://platform.deepseek.com/sign_up',
+      probe: 'GET /models',
+      category: 'model_provider',
+    }),
+    moonshot: platform({
+      auth_method: 'api_key',
+      key_url: 'https://platform.moonshot.cn/console/api-keys',
+      needs_card: false,
+      free_tier: 'Paid per token; trial credit for new accounts',
+      automation_allowed: true,
+      signup_url: 'https://platform.moonshot.cn',
+      probe: 'GET /models',
+      notes: 'Moonshot Kimi; OpenAI-compatible, long context',
+      category: 'model_provider',
+    }),
 
     // Task platforms
     github: platform({

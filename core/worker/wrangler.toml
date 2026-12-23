@@ -81,6 +81,10 @@ binding = "AI"
 # CF_ACCOUNT_ID
 # OPENROUTER_API_KEY
 # GEMINI_API_KEY
+# SENSENOVA_API_KEY     # SenseNova (OpenAI-compatible); optional
+# SENSENOVA_BASE_URL    # optional var: regional compatible-mode host
+# DEEPSEEK_API_KEY      # DeepSeek (OpenAI-compatible); optional
+# MOONSHOT_API_KEY      # Moonshot/Kimi (OpenAI-compatible); optional
 # JWT_SECRET
 # VAPID_PUBLIC_KEY
 # VAPID_PRIVATE_KEY

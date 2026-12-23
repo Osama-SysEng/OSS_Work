@@ -91,6 +91,14 @@ export interface Env {
   FREELLMAPI_API_KEY?: string;
   FREELLMAPI_BASE_URL?: string;
 
+  // OpenAI-compatible providers wired the same way. Each is optional: a provider
+  // whose key is absent is skipped during routing instead of failing the call.
+  SENSENOVA_API_KEY?: string;
+  /** Overrides the SenseNova host, e.g. a regional compatible-mode endpoint. */
+  SENSENOVA_BASE_URL?: string;
+  DEEPSEEK_API_KEY?: string;
+  MOONSHOT_API_KEY?: string;
+
   // Per-account provider-key vault. Required to store any connected key; the
   // vault refuses to write plaintext when it is absent. Set with
   // `wrangler secret put VAULT_KEY`.

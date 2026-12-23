@@ -65,8 +65,8 @@ chatRoutes.post('/chat/stream', async (c) => {
           sendEvent('error', {
             code: 'MODEL_UNAVAILABLE',
             message: isArabic
-              ? 'لم يتم إعداد مزود ذكاء اصطناعي بعد. أضف مفتاح مزود من صفحة الاتصالات ثم أعد المحاولة.'
-              : 'No AI provider is configured yet. Add a provider key in Connections, then try again.',
+              ? 'لا يوجد مزود نموذج متصل بعد. اضغط زر «المزودون» أعلى الصفحة وألصق مفتاحك، أو اضبط SENSENOVA_API_KEY على الخادم، ثم أعد المحاولة.'
+              : 'No model provider is connected yet. Open “Providers” at the top of the page and paste your key, or set SENSENOVA_API_KEY on the server, then try again.',
           });
           sendEvent('done', { state: 'failed', outcome: 'provider_unavailable', session_id: sessionId });
         }
@@ -274,8 +274,8 @@ async function handleChatResponse(c: any, env: Env, session: any, sessionId: str
 
 function generateChatResponse(message: string): string {
   return /[\u0600-\u06ff]/u.test(message)
-    ? 'لم يتم إعداد مزود ذكاء اصطناعي بعد. أضف مفتاح مزود ثم أعد المحاولة.'
-    : 'No AI provider is configured yet. Add a provider key, then try again.';
+    ? 'لا يوجد مزود نموذج متصل بعد. اضغط زر «المزودون» أعلى الصفحة وألصق مفتاحك ثم أعد المحاولة.'
+    : 'No model provider is connected yet. Open “Providers” at the top of the page, paste your key, then try again.';
 }
 
 async function classifyMessage(env: Env, message: string): Promise<string> {

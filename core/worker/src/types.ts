@@ -148,10 +148,19 @@ export interface ProviderLimits {
 }
 
 export interface ModelConfig {
+  /** Stable internal id used by routing, quotas, capabilities and tests. */
   id: string;
+  /**
+   * The provider's real API model id, sent verbatim in the request. It differs
+   * from `id` whenever the internal id is a friendly alias, and keeping both
+   * means routing keys never have to change when a provider renames a model.
+   */
+  api_model?: string;
   tier: ModelTier[];
   context: number;
   modalities?: string[];
+  /** Languages the model is documented to answer in. */
+  languages?: string[];
 }
 
 export interface RouterConfig {
