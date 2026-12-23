@@ -312,6 +312,7 @@ function App() {
   const [editUsers, setEditUsers] = React.useState('');
   const [editFeatures, setEditFeatures] = React.useState('');
   const [plan, setPlan] = React.useState<PlanView | null>(null);
+  const [startingBuild, setStartingBuild] = React.useState(false);
   const [connectionModes, setConnectionModes] = React.useState<Record<string, ConnectionMode>>({});
   const [apiKeys, setApiKeys] = React.useState<Record<string, string>>({});
   const [notice, setNotice] = React.useState('');
@@ -663,7 +664,8 @@ function App() {
   };
 
   const continueWithFallbacks = async () => {
-    if (!plan) return;
+    if (!plan || startingBuild) return;
+    setStartingBuild(true);
     const required = plan.connection_plan.platforms.filter((row) => row.required).map((row) => row.platform);
 
     try {
@@ -688,6 +690,8 @@ function App() {
       state.setStatus('build');
     } catch {
       setNotice(state.language === 'ar' ? 'تعذر تأكيد خطة الاتصال.' : 'Could not confirm the connection plan.');
+    } finally {
+      setStartingBuild(false);
     }
   };
 
@@ -997,7 +1001,7 @@ function App() {
                 )}
 
                 <div className="card-actions">
-                  <button className="primary" onClick={() => void continueWithFallbacks()}>{t('continueFree')}</button>
+                  <button className="primary" onClick={() => void continueWithFallbacks()} disabled={startingBuild}>{t('continueFree')}</button>
                 </div>
                 {notice && <p className="notice">{notice}</p>}
               </section>
