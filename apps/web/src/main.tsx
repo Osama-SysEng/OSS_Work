@@ -416,7 +416,31 @@ function App() {
     }
   };
 
+  const disconnectProvider = async (id: string) => {
+    try {
+      const response = await authedFetch(`/api/v1/connections/${id}`, { method: 'DELETE' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      setProviderNotice(state.language === 'ar' ? `تم فصل ${id}.` : `${id} disconnected.`);
+      await loadProviders();
+    } catch (error) {
+      setProviderNotice((error as Error).message);
+    }
+  };
+
   const connectedProviders = providers.filter((provider) => provider.connected).length;
+  // Every gateway reachable through OS_V1, deduplicated across the lanes, so a
+  // key can be added for any provider, not just the first one in a lane.
+  const allGateways = React.useMemo(() => {
+    const map = new Map<string, GatewayStatus>();
+    for (const provider of providers) {
+      for (const lane of provider.lanes) {
+        for (const gateway of lane.gateways) {
+          if (!map.has(gateway.gateway)) map.set(gateway.gateway, gateway);
+        }
+      }
+    }
+    return [...map.values()];
+  }, [providers]);
 
   const t = React.useCallback(
     (key: string, vars?: Record<string, string | number>) => translate(state.language, key, vars),
@@ -1116,7 +1140,10 @@ function App() {
             </div>
 
             {vaultAvailable === false && (
-              <div className="provider-note warn">{t('vaultWarn')}</div>
+              <div className="provider-note warn">
+                <span>{t('vaultWarn')}</span>
+                <code dir="ltr">echo VAULT_KEY=change-me &gt;&gt; core/worker/.dev.vars</code>
+              </div>
             )}
             {providerNotice && <div className="provider-note" dir="auto">{providerNotice}</div>}
 
@@ -1193,6 +1220,58 @@ function App() {
                       </div>
                     );
                   })}
+
+                  <details className="all-providers" open>
+                    <summary>{isAr ? 'كل المزودين والمفاتيح' : 'All providers and keys'}</summary>
+                    <div className="all-list">
+                      {allGateways.map((gateway) => (
+                        <div key={gateway.gateway} className="all-row">
+                          <div className="all-head">
+                            <span className="all-name"><i className={`status-dot ${gateway.connected ? '' : 'offline'}`} />{gateway.gateway}</span>
+                            <span className={`badge ${gateway.connected ? 'green' : ''}`}>
+                              {gateway.connected ? (gateway.source === 'account' ? t('yourKey') : t('serverKey')) : t('notConnected')}
+                            </span>
+                          </div>
+                          <small className="all-meta" dir="ltr">
+                            {gateway.key_env}
+                            {gateway.dynamic ? ` · ${gateway.model_count} models` : ''}
+                            {gateway.requires_base_url && !gateway.ready ? ' · base URL missing' : ''}
+                          </small>
+                          <div className="all-actions">
+                            {gateway.connected ? (
+                              <button className="provider-disconnect" onClick={() => void disconnectProvider(gateway.gateway)}>
+                                {isAr ? 'فصل' : 'Disconnect'}
+                              </button>
+                            ) : (
+                              <>
+                                <input
+                                  type="password"
+                                  dir="ltr"
+                                  autoComplete="off"
+                                  placeholder={gateway.key_env ?? t('paste')}
+                                  value={keyDrafts[gateway.gateway] ?? ''}
+                                  disabled={!gateway.connectable}
+                                  onChange={(event) => setKeyDrafts((prev) => ({ ...prev, [gateway.gateway]: event.target.value }))}
+                                />
+                                <button
+                                  className="primary"
+                                  onClick={() => void connectProvider(gateway.gateway)}
+                                  disabled={!gateway.connectable || connectingId === gateway.gateway || !(keyDrafts[gateway.gateway] ?? '').trim()}
+                                >
+                                  {connectingId === gateway.gateway ? t('checking') : t('connect')}
+                                </button>
+                                {gateway.key_url && (
+                                  <a className="provider-key-link" href={gateway.key_url} target="_blank" rel="noopener noreferrer">
+                                    <ExternalLink size={12} /> {t('createKey')}
+                                  </a>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
                 </article>
               ))}
             </div>

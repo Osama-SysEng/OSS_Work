@@ -182,6 +182,28 @@ html[data-theme="light"] .message.user{background:rgba(106,171,44,.09);border-co
 .lane-name{font-size:12px;font-weight:600;color:#dfe6ef;letter-spacing:-.01em}
 .lane-meta{font-size:11px;color:#8b95a6}
 .lane-fallbacks{font-size:10px;color:#6e7889}
+.all-providers{border-top:1px solid rgba(255,255,255,.06);padding-top:10px;margin-top:2px}
+.all-providers>summary{font-size:11px;color:#8b95a6;cursor:pointer;list-style:none;user-select:none}
+.all-providers>summary::-webkit-details-marker{display:none}
+.all-providers>summary::after{content:"▾";margin-inline-start:6px;font-size:9px;opacity:.7}
+.all-list{display:grid;gap:8px;margin-top:10px}
+.all-row{display:grid;gap:6px;padding:10px;border:1px solid rgba(255,255,255,.05);border-radius:10px;background:rgba(255,255,255,.012)}
+.all-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.all-name{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:#dbe3ed}
+.all-meta{font-size:10px;color:#7f8a9a}
+.all-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.all-actions input{flex:1;min-width:150px;padding:8px 10px;border:1px solid rgba(255,255,255,.09);border-radius:8px;background:rgba(8,10,16,.6);color:#eef2f8;font-size:11px}
+.all-actions input:disabled{opacity:.5;cursor:not-allowed}
+.all-actions .primary{padding:8px 12px;border:1px solid var(--accent);border-radius:8px;background:var(--accent);color:#15200d;font-weight:600;font-size:11px;cursor:pointer}
+.all-actions .primary:disabled{opacity:.4;cursor:not-allowed}
+.provider-disconnect{padding:8px 12px;border:1px solid rgba(239,68,68,.25);border-radius:8px;background:rgba(239,68,68,.07);color:#f0a6a6;font-size:11px;cursor:pointer;transition:.2s}
+.provider-disconnect:hover{background:rgba(239,68,68,.12);border-color:rgba(239,68,68,.4)}
+html[data-theme="light"] .provider-disconnect{color:#a33b3b;border-color:rgba(180,50,50,.25);background:rgba(180,50,50,.05)}
+.provider-note code{display:block;margin-top:6px;font-size:11px;opacity:.85;direction:ltr;text-align:start}
+html[data-theme="light"] .all-row{background:#fff;border-color:rgba(24,49,18,.08)}
+html[data-theme="light"] .all-name{color:#1d2720}
+html[data-theme="light"] .all-meta{color:#5d685f}
+html[data-theme="light"] .all-actions input{background:#fff;border-color:rgba(24,49,18,.14);color:#182018}
 html[data-theme="light"] .lane-row{background:rgba(20,40,20,.025);border-color:rgba(24,49,18,.08)}
 html[data-theme="light"] .lane-name{color:#1d2720}
 html[data-theme="light"] .lane-meta,

@@ -123,6 +123,22 @@ connectionRoutes.get('/providers', async (c) => {
   });
 });
 
+// Disconnect a provider: the connection record and its vault key are removed
+// together, so a removed key can never be used again by the router.
+connectionRoutes.delete('/:platform', async (c) => {
+  const env = c.env;
+  const session = await getSession(c);
+  if (!session) {
+    throw new HTTPException(401, { message: 'Authentication required' });
+  }
+
+  const platform = c.req.param('platform');
+  const accountStub = env.ACCOUNT_DO.get(env.ACCOUNT_DO.idFromName(session.accountId));
+  await accountStub.revokeConnection(session.accountId, platform);
+
+  return c.json({ success: true, platform, disconnected: true });
+});
+
 // Start connection (OAuth, key paste, or browser session)
 connectionRoutes.post('/:platform/start', async (c) => {
   const env = c.env;
