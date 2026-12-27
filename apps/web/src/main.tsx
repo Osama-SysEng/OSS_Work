@@ -4,6 +4,7 @@ import { create } from 'zustand';
 import { Sparkles, ArrowUp, Plus, Globe2, Sun, Moon, Command, Code2, Layers3, Wand2, MessageSquare, ShieldCheck, Plug, X, ExternalLink } from 'lucide-react';
 import './index.css';
 import './providers.css';
+import './design.css';
 import { LOCALES, localeDir, translate, type Locale } from './i18n';
 
 const STORED_LOCALE = (typeof localStorage !== 'undefined' ? localStorage.getItem('osw_locale') : null) as Locale | null;
@@ -117,26 +118,35 @@ interface PlanView {
 
 type ConnectionMode = { kind: 'url'; url: string } | { kind: 'api_key'; keyUrl?: string } | { kind: 'browser'; url: string } | { kind: 'note'; text: string };
 
-interface ProviderModel {
-  id: string;
-  api_model: string;
-  tier: string[];
-  context: number;
-}
-
-interface ProviderRow {
-  id: string;
+interface GatewayStatus {
+  gateway: string;
   connected: boolean;
   source: 'account' | 'server' | null;
   key_env: string | null;
   key_url: string | null;
   signup_url: string | null;
-  base_url: string;
-  gateway: boolean;
-  notes: string | null;
   connectable: boolean;
-  tiers: string[];
-  models: ProviderModel[];
+  dynamic: boolean;
+  model_count: number;
+  base_url: string;
+  requires_base_url: boolean;
+  ready: boolean;
+}
+
+interface ProviderLane {
+  id: 'chat' | 'work' | 'company';
+  tier: string;
+  connected: boolean;
+  serving: string | null;
+  source: string | null;
+  gateways: GatewayStatus[];
+}
+
+interface ProviderRow {
+  id: string;
+  name: string;
+  connected: boolean;
+  lanes: ProviderLane[];
 }
 
 interface ProjectRow {
@@ -146,8 +156,45 @@ interface ProjectRow {
   created_at: string;
 }
 
-function ParticleField({ state }: { state: ChatState['status'] }) {
+/**
+ * Interactive 3D hero: three stacked planes (idea, spec, plan) that tilt with
+ * the pointer and separate on hover. Pure CSS transforms, no WebGL, so it stays
+ * calm and cheap on low-end devices.
+ */
+function Hero3D({ labels }: { labels: [string, string, string] }) {
+  const [tilt, setTilt] = React.useState({ x: -16, y: 18 });
+  const frame = React.useRef<number | null>(null);
+
+  const move = (event: React.PointerEvent<HTMLDivElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const px = (event.clientX - rect.left) / rect.width - 0.5;
+    const py = (event.clientY - rect.top) / rect.height - 0.5;
+    if (frame.current) cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(() => setTilt({ x: -16 - py * 16, y: 18 + px * 24 }));
+  };
+
   return (
+    <div
+      className="hero3d"
+      onPointerMove={move}
+      onPointerLeave={() => setTilt({ x: -16, y: 18 })}
+      style={{ '--tilt-x': `${tilt.x}deg`, '--tilt-y': `${tilt.y}deg` } as React.CSSProperties}
+      aria-hidden="true"
+    >
+      <div className="hero3d-stage">
+        {labels.map((label, index) => (
+          <div key={label} className={`hero3d-layer layer-${index + 1}`}>
+            <span className="hero3d-dot" />
+            <span className="hero3d-label">{label}</span>
+          </div>
+        ))}
+      </div>
+      <span className="hero3d-floor" />
+    </div>
+  );
+}
+
+function ParticleField({ state }: { state: ChatState['status'] }) {  return (
     <div className={`particle-field particle-${state}`} aria-hidden="true">
       {Array.from({ length: window.innerWidth < 768 ? 90 : 190 }).map((_, i) => (
         <span
@@ -720,6 +767,11 @@ function App() {
 
   const isAr = state.language === 'ar';
   const stageIndex = gateOpen ? 2 : questions.length ? 1 : plan ? 3 : state.busy ? 4 : state.messages.length ? 1 : 0;
+  const LANE_LABEL: Record<ProviderLane['id'], string> = {
+    chat: isAr ? 'المحادثة' : 'Chat',
+    work: isAr ? 'العمل' : 'Work',
+    company: isAr ? 'الشركات' : 'Companies',
+  };
 
   return (
     <div className="app-shell">
@@ -732,7 +784,7 @@ function App() {
           </div>
         </div>
         <div className="header-actions">
-          <span className="model-chip"><i className={`status-dot ${connectedProviders > 0 ? '' : 'offline'}`} /> {connectedProviders > 0 ? t('providerCount', { n: connectedProviders }) : t('noProvider')}</span>
+          <span className="model-chip"><i className={`status-dot ${connectedProviders > 0 ? '' : 'offline'}`} /> {providers.length > 0 ? `${providers[0].name} · ${connectedProviders > 0 ? t('stat.providers') : t('notConnected')}` : t('noProvider')}</span>
           <button className="icon-button" onClick={() => { setProvidersOpen(true); void loadProviders(); }} title={t('providers')}>
             <Plug size={17} /> <span className="button-label">{t('providers')}</span>
           </button>
@@ -801,7 +853,7 @@ function App() {
         <div className="messages">
           {state.messages.length === 0 && !questions.length && !plan && (
             <div className="welcome">
-              <div className="hero-orbit"><div className="orbit-ring" /><div className="hero-cube"><Layers3 size={48} strokeWidth={1.2} /></div><span className="orbit-spark"><Sparkles size={16} /></span></div>
+              <Hero3D labels={[t('stage.idea'), t('stage.spec'), t('stage.plan')]} />
               <span className="eyebrow">{t('hero.eyebrow')}</span>
               <h1>{t('hero.title')}</h1>
               <p>{t('hero.subtitle')}</p>
@@ -811,6 +863,13 @@ function App() {
                 <div><b>3</b><span>{t('stat.gates')}</span></div>
                 <div><b>{connectedProviders}</b><span>{t('stat.providers')}</span></div>
               </div>
+              {projects.length > 0 && (
+                <button className="resume-chip" onClick={() => void openProject(projects[0].id)} title={projects[0].id}>
+                  <Sparkles size={13} />
+                  <span dir="ltr">{projects[0].id.slice(0, 8)}</span>
+                  <em>{projects[0].type}</em>
+                </button>
+              )}
               <div className="suggestions">{[
                 { icon: <Code2 size={22} />, title: t('sug1.title'), desc: t('sug1.desc'), text: isAr ? 'ساعدني في تخطيط تطبيق ويب جديد' : 'Help me plan a new web app' },
                 { icon: <Wand2 size={22} />, title: t('sug2.title'), desc: t('sug2.desc'), text: isAr ? 'ساعدني على تطوير فكرة مشروعي' : 'Help me explore a project idea' },
@@ -1048,7 +1107,7 @@ function App() {
           <section className="provider-modal" role="dialog" aria-modal="true" aria-label={t('providersTitle')}>
             <div className="provider-modal-head">
               <div>
-                <h2>{t('providersTitle')}</h2>
+                <h2>{providers[0]?.name ?? t('providersTitle')}</h2>
                 <p>{t('providersSub')}</p>
               </div>
               <button className="icon-button" onClick={() => setProvidersOpen(false)} aria-label={t('cancel')}>
@@ -1066,49 +1125,74 @@ function App() {
                 <p className="provider-empty">{t('loadFailed')}</p>
               )}
               {providers.map((provider) => (
-                <article key={provider.id} className="provider-row">
+                <article key={provider.id} className="provider-row osv1">
                   <header>
-                    <span className="provider-name"><i className={`status-dot ${provider.connected ? '' : 'offline'}`} />{provider.id}</span>
+                    <span className="provider-name"><i className={`status-dot ${provider.connected ? '' : 'offline'}`} />{provider.name}</span>
                     <span className={`badge ${provider.connected ? 'green' : ''}`}>
-                      {provider.connected ? (provider.source === 'account' ? t('yourKey') : t('serverKey')) : t('notConnected')}
+                      {provider.connected ? t('stat.providers') : t('notConnected')}
                     </span>
                   </header>
-                  <div className="provider-models" dir="ltr">{provider.models.map((model) => model.api_model).join(' · ')}</div>
-                  {provider.notes && <small className="provider-notes" dir="auto">{provider.notes}</small>}
-                  {provider.key_env && (
-                    <div className="provider-keyrow">
-                      <div className="provider-links">
-                        {provider.key_url && (
-                          <a className="provider-key-link" href={provider.key_url} target="_blank" rel="noopener noreferrer">
-                            <ExternalLink size={12} /> {t('createKey')}
-                          </a>
-                        )}
-                        {provider.signup_url && (
-                          <a className="provider-signup" href={provider.signup_url} target="_blank" rel="noopener noreferrer">
-                            {t('signup')}
-                          </a>
+
+                  {provider.lanes.map((lane) => {
+                    const target = lane.gateways.find((entry) => entry.connected)
+                      ?? lane.gateways.find((entry) => entry.connectable && entry.ready)
+                      ?? lane.gateways[0];
+                    if (!target) return null;
+
+                    return (
+                      <div key={lane.id} className="lane-row">
+                        <div className="lane-head">
+                          <span className="lane-name">{LANE_LABEL[lane.id]}</span>
+                          <span className={`badge ${lane.connected ? 'green' : ''}`}>
+                            {lane.connected ? lane.serving : t('notConnected')}
+                          </span>
+                        </div>
+                        <div className="lane-meta" dir="ltr">
+                          {target.dynamic ? `${target.gateway} · ${target.model_count} models` : target.gateway}
+                          {target.requires_base_url && !target.ready ? ` · ${target.key_env}` : ''}
+                        </div>
+
+                        <div className="provider-keyrow">
+                          <div className="provider-links">
+                            {target.key_url && (
+                              <a className="provider-key-link" href={target.key_url} target="_blank" rel="noopener noreferrer">
+                                <ExternalLink size={12} /> {t('createKey')}
+                              </a>
+                            )}
+                            {target.signup_url && (
+                              <a className="provider-signup" href={target.signup_url} target="_blank" rel="noopener noreferrer">
+                                {t('signup')}
+                              </a>
+                            )}
+                          </div>
+                          <div className="provider-connect">
+                            <input
+                              type="password"
+                              dir="ltr"
+                              autoComplete="off"
+                              placeholder={target.key_env ?? t('paste')}
+                              value={keyDrafts[target.gateway] ?? ''}
+                              disabled={!target.connectable}
+                              onChange={(event) => setKeyDrafts((prev) => ({ ...prev, [target.gateway]: event.target.value }))}
+                            />
+                            <button
+                              className="primary"
+                              onClick={() => void connectProvider(target.gateway)}
+                              disabled={!target.connectable || connectingId === target.gateway || !(keyDrafts[target.gateway] ?? '').trim()}
+                            >
+                              {connectingId === target.gateway ? t('checking') : t('connect')}
+                            </button>
+                          </div>
+                        </div>
+
+                        {lane.gateways.length > 1 && (
+                          <small className="lane-fallbacks" dir="ltr">
+                            {lane.gateways.filter((entry) => entry.gateway !== target.gateway).map((entry) => entry.gateway).join(' · ')}
+                          </small>
                         )}
                       </div>
-                      <div className="provider-connect">
-                        <input
-                          type="password"
-                          dir="ltr"
-                          autoComplete="off"
-                          placeholder={provider.connectable ? t('paste') : provider.key_env}
-                          value={keyDrafts[provider.id] ?? ''}
-                          disabled={!provider.connectable}
-                          onChange={(event) => setKeyDrafts((prev) => ({ ...prev, [provider.id]: event.target.value }))}
-                        />
-                        <button
-                          className="primary"
-                          onClick={() => void connectProvider(provider.id)}
-                          disabled={!provider.connectable || connectingId === provider.id || !(keyDrafts[provider.id] ?? '').trim()}
-                        >
-                          {connectingId === provider.id ? t('checking') : t('connect')}
-                        </button>
-                      </div>
-                    </div>
-                  )}
+                    );
+                  })}
                 </article>
               ))}
             </div>

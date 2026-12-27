@@ -175,10 +175,17 @@ projectRoutes.post('/:projectId/connections/ready', async (c) => {
   const body = await c.req.json().catch(() => ({} as { skipped?: string[] })) as { skipped?: string[] };
   const skipped = new Set(Array.isArray(body.skipped) ? body.skipped : []);
 
-  const owned = await env.DB.prepare('SELECT id FROM projects WHERE id = ? AND account_id = ?')
-    .bind(projectId, session.accountId).first();
+  const owned = await env.DB.prepare('SELECT id, state FROM projects WHERE id = ? AND account_id = ?')
+    .bind(projectId, session.accountId).first() as { id?: string; state?: string } | null;
   if (!owned) {
     throw new HTTPException(404, { message: 'Project not found' });
+  }
+
+  // Idempotent: the build stage may already have started (a double click, a
+  // retried request). Sending the event again is pointless and noisy.
+  const currentState = String(owned.state ?? '');
+  if (currentState === 'building' || currentState === 'released' || currentState === 'completed') {
+    return c.json({ success: true, already_started: true, state: currentState, workflow_event_sent: false });
   }
 
   const rows = await env.DB.prepare(

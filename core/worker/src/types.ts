@@ -123,6 +123,18 @@ export interface ProviderConfig {
   notes?: string;
   category?: string;
   /**
+   * A dynamic provider discovers its model list from `GET {base_url}/models`
+   * at runtime (aggregator gateways expose hundreds of upstream models that
+   * would go stale if they were hardcoded here).
+   */
+  dynamic?: boolean;
+  /** Routable only when base_url is set; used by custom gateway endpoints. */
+  requires_base_url?: boolean;
+  /** Tiers applied to models discovered at runtime. */
+  default_tier?: ModelTier[];
+  /** Context window applied to models discovered at runtime. */
+  default_context?: number;
+  /**
    * A gateway aggregates many upstream providers/models behind one endpoint and
    * one key (for example OpenRouter). Gateways widen provider diversity and are
    * the cheapest way to add free models, but their free tier is usually the
@@ -232,7 +244,7 @@ export interface PlatformConfig {
   needs_card: boolean;
   free_tier: string;
   automation_allowed: boolean | 'consent_required';
-  signup_url: string;
+  signup_url?: string;
   probe: string;
   notes?: string;
   category: PlatformCategory;
@@ -280,6 +292,11 @@ export interface RouteParams {
    * prompt from the task type.
    */
   messages?: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
+  /**
+   * Restricts the call to these providers. OS_V1 uses one chain per lane
+   * (chat, work, companies) instead of the whole tier.
+   */
+  allowedProviders?: string[];
 }
 
 export interface RankedCandidate {

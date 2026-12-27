@@ -5,6 +5,7 @@ import type { Env } from '../env.ts';
 import { loadPlatformsConfig, providerKeyLinks } from '../config/platforms';
 import { loadProvidersConfig } from '../config/providers';
 import { isVaultAvailable } from '../security/vault';
+import { OS_V1_ID, OS_V1_LANES, OS_V1_NAME } from '../services/os-v1';
 
 export const connectionRoutes = new Hono<{ Bindings: Env }>();
 
@@ -23,11 +24,12 @@ connectionRoutes.get('/', async (c) => {
   return c.json({ connections });
 });
 
-// List model providers the router can use, with connection state.
+// OS_V1: the only model provider name the product exposes.
 //
-// A provider is "connected" when the account stored its own key in the vault or
-// the deployer set the matching secret. The response never includes a key, only
-// where it came from, so the UI can show the truth instead of guessing.
+// Under it sit three lanes (chat, work, companies), each with an ordered chain
+// of gateways and providers. A lane is served by the first connected provider in
+// its chain. The response never includes a key, only where it came from, so the
+// UI can show the truth instead of guessing.
 connectionRoutes.get('/providers', async (c) => {
   const env = c.env;
   const session = await getSession(c);
@@ -39,48 +41,86 @@ connectionRoutes.get('/providers', async (c) => {
   const vaultAvailable = isVaultAvailable(env);
   const accountStub = env.ACCOUNT_DO.get(env.ACCOUNT_DO.idFromName(session.accountId));
 
-  const providers = await Promise.all(
-    Object.entries(config.providers).map(async ([id, provider]) => {
-      const envKey = provider.key_env
-        ? (env as unknown as Record<string, unknown>)[provider.key_env]
-        : undefined;
-      const keyFromServer = typeof envKey === 'string' && envKey.length > 0;
+  interface GatewayStatus {
+    gateway: string;
+    connected: boolean;
+    source: 'account' | 'server' | null;
+    key_env: string | null;
+    key_url: string | null;
+    signup_url: string | null;
+    connectable: boolean;
+    dynamic: boolean;
+    model_count: number;
+    base_url: string;
+    requires_base_url: boolean;
+    ready: boolean;
+  }
 
-      let keyFromAccount = false;
-      if (vaultAvailable) {
-        try {
-          keyFromAccount = Boolean(await accountStub.getProviderKey(session.accountId, id));
-        } catch {
-          keyFromAccount = false;
-        }
+  const statusFor = async (id: string): Promise<GatewayStatus | null> => {
+    const provider = config.providers[id];
+    if (!provider) return null;
+
+    const envKey = provider.key_env
+      ? (env as unknown as Record<string, unknown>)[provider.key_env]
+      : undefined;
+    const keyFromServer = typeof envKey === 'string' && envKey.length > 0;
+
+    let keyFromAccount = false;
+    if (vaultAvailable) {
+      try {
+        keyFromAccount = Boolean(await accountStub.getProviderKey(session.accountId, id));
+      } catch {
+        keyFromAccount = false;
       }
+    }
 
-      const links = await providerKeyLinks(id);
+    const links = await providerKeyLinks(id);
+    const ready = provider.requires_base_url ? Boolean(provider.base_url) : true;
+
+    return {
+      gateway: id,
+      connected: (keyFromAccount || keyFromServer) && ready,
+      source: keyFromAccount ? 'account' : keyFromServer ? 'server' : null,
+      key_env: provider.key_env ?? null,
+      key_url: links.key_url,
+      signup_url: links.signup_url,
+      connectable: Boolean(provider.key_env) && vaultAvailable,
+      dynamic: provider.dynamic === true,
+      model_count: provider.models.length,
+      base_url: provider.base_url,
+      requires_base_url: provider.requires_base_url === true,
+      ready,
+    };
+  };
+
+  const lanes = await Promise.all(
+    Object.values(OS_V1_LANES).map(async (lane) => {
+      const gateways = (await Promise.all(lane.providers.map(statusFor)))
+        .filter((entry): entry is GatewayStatus => entry !== null);
+      const serving = gateways.find((entry) => entry.connected) ?? null;
 
       return {
-        id,
-        connected: keyFromAccount || keyFromServer,
-        source: keyFromAccount ? 'account' : keyFromServer ? 'server' : null,
-        key_env: provider.key_env ?? null,
-        key_url: links.key_url,
-        signup_url: links.signup_url,
-        base_url: provider.base_url,
-        gateway: provider.gateway === true,
-        notes: provider.notes ?? null,
-        // Only a provider that takes an API key can be connected from the UI.
-        connectable: Boolean(provider.key_env) && vaultAvailable,
-        tiers: [...new Set(provider.models.flatMap((model) => model.tier))],
-        models: provider.models.map((model) => ({
-          id: model.id,
-          api_model: model.api_model ?? model.id,
-          tier: model.tier,
-          context: model.context,
-        })),
+        id: lane.id,
+        tier: lane.tier,
+        connected: Boolean(serving),
+        serving: serving?.gateway ?? null,
+        source: serving?.source ?? null,
+        gateways,
       };
     }),
   );
 
-  return c.json({ vault_available: vaultAvailable, providers });
+  return c.json({
+    vault_available: vaultAvailable,
+    providers: [
+      {
+        id: OS_V1_ID,
+        name: OS_V1_NAME,
+        connected: lanes.some((lane) => lane.connected),
+        lanes,
+      },
+    ],
+  });
 });
 
 // Start connection (OAuth, key paste, or browser session)
@@ -149,7 +189,7 @@ connectionRoutes.post('/:platform/start', async (c) => {
       // In real implementation, this would trigger the local agent to open browser
       return c.json({
         profile_id: profileId,
-        signup_url: platformConfig.signup_url,
+        signup_url: platformConfig.signup_url ?? null,
         method: 'browser_session',
         watch_url: `/api/v1/watch/${profileId}`,
       });
@@ -157,7 +197,9 @@ connectionRoutes.post('/:platform/start', async (c) => {
 
     case 'manual': {
       return c.json({
-        instructions: `Please sign up at ${platformConfig.signup_url} and provide the credentials manually.`,
+        instructions: platformConfig.signup_url
+          ? `Please sign up at ${platformConfig.signup_url} and provide the credentials manually.`
+          : 'Provide the credentials for this self-hosted gateway manually.',
         method: 'manual',
       });
     }
@@ -368,6 +410,23 @@ async function validateApiKey(platform: string, apiKey: string, env: Env): Promi
       } catch {
         return false;
       }
+    case 'freellmapi':
+    case 'omniroute': {
+      // Gateways validate by listing their models: it proves the key and the
+      // endpoint together, and the same call seeds the model catalog.
+      const base = platform === 'freellmapi'
+        ? (env.FREELLMAPI_BASE_URL ?? 'http://127.0.0.1:31415/v1')
+        : (env.OMNIROUTE_BASE_URL ?? '');
+      if (!base) return false;
+      try {
+        const res = await fetch(`${base.replace(/\/+$/, '')}/models`, {
+          headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
+        });
+        return res.ok;
+      } catch {
+        return false;
+      }
+    }
     default:
       return false;
   }

@@ -99,6 +99,12 @@ export interface Env {
   DEEPSEEK_API_KEY?: string;
   MOONSHOT_API_KEY?: string;
 
+  // Aggregator gateways. One key reaches hundreds of upstream models; the model
+  // list is discovered from GET /models and cached.
+  OMNIROUTE_API_KEY?: string;
+  /** Required for OmniRoute: the gateway endpoint depends on the deployment. */
+  OMNIROUTE_BASE_URL?: string;
+
   // Per-account provider-key vault. Required to store any connected key; the
   // vault refuses to write plaintext when it is absent. Set with
   // `wrangler secret put VAULT_KEY`.

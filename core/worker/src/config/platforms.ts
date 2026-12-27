@@ -112,6 +112,26 @@ export async function loadPlatformsConfig(): Promise<PlatformsConfig> {
       notes: 'Moonshot Kimi; OpenAI-compatible, long context',
       category: 'model_provider',
     }),
+    freellmapi: platform({
+      auth_method: 'api_key',
+      needs_card: false,
+      free_tier: 'Self-hosted gateway; each upstream keeps its own free tier',
+      automation_allowed: true,
+      probe: 'GET /models',
+      notes: 'Local FreeLLMAPI gateway. Set FREELLMAPI_BASE_URL when it is not on localhost:31415.',
+      category: 'model_provider',
+      gateway: true,
+    }),
+    omniroute: platform({
+      auth_method: 'api_key',
+      needs_card: false,
+      free_tier: 'Depends on the gateway plan and its upstream providers',
+      automation_allowed: true,
+      probe: 'GET /models',
+      notes: 'OmniRoute aggregator over many upstream providers. Set OMNIROUTE_BASE_URL to the gateway endpoint.',
+      category: 'model_provider',
+      gateway: true,
+    }),
 
     // Task platforms
     github: platform({

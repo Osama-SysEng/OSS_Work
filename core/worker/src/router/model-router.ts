@@ -228,8 +228,15 @@ export class ModelRouter {
     const blocked: FilterResult['blocked'] = [];
 
     for (const providerId of providerIds) {
+      // OS_V1 lanes restrict the chain; anything outside the lane is invisible.
+      if (params.allowedProviders && !params.allowedProviders.includes(providerId)) continue;
+
       const provider = this.config.providers[providerId];
       if (!provider) continue;
+
+      // A gateway whose endpoint is not configured is not a candidate, not a
+      // failure: there is nothing to call yet.
+      if (provider.requires_base_url && !provider.base_url) continue;
 
       // Check the provider-level cooldown (account-scoped via the ledger).
       const cooldownUntil = await this.ledger.getProviderCooldown(providerId);

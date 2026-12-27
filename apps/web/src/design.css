@@ -1,0 +1,195 @@
+/* Calm, modern surface + interactive 3D hero.
+   Loaded after index.css and providers.css so these are the final overrides. */
+
+/* ---------- 3D hero ---------- */
+
+.hero3d{
+  --tilt-x:-16deg;
+  --tilt-y:18deg;
+  position:relative;
+  width:176px;
+  height:150px;
+  margin:0 auto 26px;
+  display:grid;
+  place-items:center;
+  perspective:760px;
+  cursor:grab;
+}
+.hero3d:active{cursor:grabbing}
+.hero3d-stage{
+  position:relative;
+  width:132px;
+  height:92px;
+  transform-style:preserve-3d;
+  transform:rotateX(var(--tilt-x)) rotateY(var(--tilt-y));
+  transition:transform .18s ease-out;
+}
+.hero3d-layer{
+  position:absolute;
+  inset:0;
+  display:flex;
+  align-items:center;
+  gap:8px;
+  padding:0 14px;
+  border:1px solid rgba(255,255,255,.09);
+  border-radius:14px;
+  background:linear-gradient(150deg,rgba(30,36,48,.92),rgba(15,19,27,.95));
+  box-shadow:0 16px 34px rgba(0,0,0,.32),inset 0 1px rgba(255,255,255,.06);
+  color:#cfd8e5;
+  font-size:11px;
+  letter-spacing:-.01em;
+  transform-style:preserve-3d;
+  transition:transform .3s cubic-bezier(.2,.8,.2,1),border-color .3s;
+}
+.hero3d-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hero3d-dot{
+  width:7px;height:7px;flex:none;border-radius:50%;
+  background:#a9f15a;
+  box-shadow:0 0 10px rgba(169,241,90,.55);
+}
+.layer-1{transform:translateZ(34px) translateY(-13px);border-color:rgba(169,241,90,.22)}
+.layer-2{transform:translateZ(0)}
+.layer-3{transform:translateZ(-34px) translateY(13px);color:#9aa5b6}
+.hero3d:hover .layer-1{transform:translateZ(52px) translateY(-17px);border-color:rgba(169,241,90,.34)}
+.hero3d:hover .layer-2{transform:translateZ(6px)}
+.hero3d:hover .layer-3{transform:translateZ(-48px) translateY(17px)}
+.hero3d::before{
+  content:"";
+  position:absolute;
+  width:150px;
+  height:120px;
+  border-radius:50%;
+  background:radial-gradient(ellipse,rgba(169,241,90,.07),transparent 68%);
+  filter:blur(10px);
+}
+.hero3d-floor{
+  position:absolute;
+  bottom:6px;
+  width:120px;
+  height:16px;
+  border-radius:50%;
+  background:radial-gradient(ellipse,rgba(169,241,90,.16),transparent 70%);
+  filter:blur(2px);
+}
+
+/* ---------- calmer typography and surfaces ---------- */
+
+.welcome h1{
+  background-image:linear-gradient(100deg,#f7f9fc 12%,#d3dae5 68%,#aab5c5);
+  font-weight:600;
+  letter-spacing:-.045em;
+}
+.welcome>p{color:#909aab;font-size:14.5px;line-height:1.85}
+.eyebrow{color:#8d9a86;letter-spacing:.18em}
+
+.factory-stats{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:0;
+  margin-top:26px;
+  flex-wrap:wrap;
+}
+.factory-stats>div{
+  min-width:auto;
+  display:flex;
+  align-items:baseline;
+  gap:7px;
+  padding:0 18px;
+  border:0;
+  border-radius:0;
+  background:none;
+  box-shadow:none;
+}
+.factory-stats>div+div{border-inline-start:1px solid rgba(255,255,255,.08)}
+.factory-stats b{font-size:16px;font-weight:600;color:#e8edf4}
+.factory-stats span{font-size:11px;color:#7f8a9a}
+
+.resume-chip{
+  display:inline-flex;
+  align-items:center;
+  gap:8px;
+  margin-top:18px;
+  padding:8px 13px;
+  border:1px solid rgba(255,255,255,.08);
+  border-radius:999px;
+  background:rgba(255,255,255,.025);
+  color:#b9c3d2;
+  font-size:11px;
+  cursor:pointer;
+  transition:.2s;
+}
+.resume-chip:hover{border-color:rgba(169,241,90,.26);background:rgba(169,241,90,.06);color:#dce9cd}
+.resume-chip svg{color:#9fd06a}
+.resume-chip em{font-style:normal;color:#7f8a9a}
+
+.suggestion{
+  min-height:118px;
+  background:rgba(255,255,255,.022);
+  border:1px solid rgba(255,255,255,.06);
+  box-shadow:none;
+}
+.suggestion:hover{
+  transform:translateY(-2px);
+  border-color:rgba(169,241,90,.22);
+  box-shadow:0 10px 26px rgba(0,0,0,.18);
+}
+.suggestion>svg{color:#9fd06a;opacity:.92}
+.suggestion b{font-weight:600}
+.suggestion>span:not(.suggestion-arrow){color:#7f8a9a}
+
+.composer-wrap{
+  border-color:rgba(255,255,255,.09);
+  box-shadow:0 18px 48px rgba(0,0,0,.24),inset 0 1px rgba(255,255,255,.06);
+}
+.composer-wrap:focus-within{
+  border-color:rgba(169,241,90,.24);
+  box-shadow:0 18px 48px rgba(0,0,0,.26),0 0 0 3px rgba(169,241,90,.035),inset 0 1px rgba(255,255,255,.07);
+}
+.message.user{
+  background:rgba(169,241,90,.075);
+  border-color:rgba(169,241,90,.11);
+  box-shadow:none;
+}
+.message.assistant{box-shadow:none}
+.model-chip{background:transparent}
+.sidebar-footer{border-top-color:rgba(255,255,255,.06)}
+
+/* ---------- light theme ---------- */
+
+html[data-theme="light"] .hero3d-layer{
+  background:linear-gradient(150deg,#fff,#f3f7ee);
+  border-color:rgba(24,49,18,.1);
+  color:#2c3830;
+  box-shadow:0 14px 28px rgba(20,35,18,.12),inset 0 1px rgba(255,255,255,.9);
+}
+html[data-theme="light"] .layer-3{color:#66716a}
+html[data-theme="light"] .hero3d-floor{background:radial-gradient(ellipse,rgba(106,171,44,.18),transparent 70%)}
+html[data-theme="light"] .welcome h1{background-image:linear-gradient(100deg,#182219,#42503d)}
+html[data-theme="light"] .welcome>p{color:#5d685f}
+html[data-theme="light"] .factory-stats>div+div{border-inline-start-color:rgba(24,49,18,.1)}
+html[data-theme="light"] .factory-stats b{color:#1d2720}
+html[data-theme="light"] .factory-stats span{color:#68736b}
+html[data-theme="light"] .resume-chip{background:#fff;border-color:rgba(24,49,18,.1);color:#37423a}
+html[data-theme="light"] .suggestion{background:rgba(255,255,255,.85);border-color:rgba(24,49,18,.08)}
+html[data-theme="light"] .message.user{background:rgba(106,171,44,.09);border-color:rgba(106,171,44,.16)}
+
+/* ---------- OS_V1 lanes ---------- */
+
+.osv1{gap:12px}
+.lane-row{display:grid;gap:8px;padding:12px;border:1px solid rgba(255,255,255,.05);border-radius:12px;background:rgba(255,255,255,.015)}
+.lane-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.lane-name{font-size:12px;font-weight:600;color:#dfe6ef;letter-spacing:-.01em}
+.lane-meta{font-size:11px;color:#8b95a6}
+.lane-fallbacks{font-size:10px;color:#6e7889}
+html[data-theme="light"] .lane-row{background:rgba(20,40,20,.025);border-color:rgba(24,49,18,.08)}
+html[data-theme="light"] .lane-name{color:#1d2720}
+html[data-theme="light"] .lane-meta,
+html[data-theme="light"] .lane-fallbacks{color:#5d685f}
+
+@media(max-width:650px){
+  .hero3d{width:140px;height:118px;margin-bottom:18px}
+  .hero3d-stage{width:112px;height:78px}
+  .factory-stats{gap:2px}
+  .factory-stats>div{padding:0 12px}
+}

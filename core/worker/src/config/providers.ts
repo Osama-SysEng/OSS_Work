@@ -197,33 +197,56 @@ export async function loadProvidersConfig(env: Env): Promise<RouterConfig> {
     },
   };
 
-  // FreeLLMAPI is a local OpenAI-compatible gateway. It is only exposed when its
-  // key is present, so a missing key can never turn into a hard auth failure in
-  // a tier chain. The base URL defaults to the desktop app on localhost and can
-  // be pointed elsewhere with FREELLMAPI_BASE_URL. Models route only once the
-  // gateway's upstream provider keys are configured in the desktop app.
-  if (env.FREELLMAPI_API_KEY) {
-    config.providers.freellmapi = {
-      base_url: env.FREELLMAPI_BASE_URL ?? 'http://127.0.0.1:31415/v1',
-      key_env: 'FREELLMAPI_API_KEY',
-      limits: {
-        per: 'account',
-        rpm: 60,
-        rpd: 2000,
-      },
-      reset: 'from_headers',
-      role: 'gateway',
-      gateway: true,
-      gateway_kind: 'aggregator',
-      notes:
-        'Local FreeLLMAPI gateway (OpenAI-compatible). `auto` is the gateway router and is the only model listed, because the router drops a whole provider after one failure, so extra models would not act as fallbacks. Models route only once the gateway upstream provider keys are configured in the desktop app. Limits are estimates for a self-hosted gateway; adjust to your plan.',
-      models: [
-        { id: 'auto', tier: ['fast', 'reasoning', 'coder'], context: 1000000 },
-      ],
-    };
-    config.tiers.fast = [...config.tiers.fast, 'freellmapi'];
-    config.tiers.reasoning = [...config.tiers.reasoning, 'freellmapi'];
-    config.tiers.coder = [...config.tiers.coder, 'freellmapi'];
+  // FreeLLMAPI: local OpenAI-compatible gateway. Always in the registry so an
+  // account can connect it; routing skips it until a key exists.
+  config.providers.freellmapi = {
+    base_url: env.FREELLMAPI_BASE_URL ?? 'http://127.0.0.1:31415/v1',
+    key_env: 'FREELLMAPI_API_KEY',
+    dynamic: true,
+    default_tier: ['fast', 'reasoning', 'coder'],
+    default_context: 131072,
+    limits: {
+      per: 'account',
+      rpm: 60,
+      rpd: 2000,
+    },
+    reset: 'from_headers',
+    role: 'gateway',
+    gateway: true,
+    gateway_kind: 'aggregator',
+    notes:
+      'Local FreeLLMAPI gateway (OpenAI-compatible). Its model list is read from GET /models and cached, so every upstream model the gateway exposes becomes routable. Limits are estimates for a self-hosted gateway.',
+    models: [
+      { id: 'auto', tier: ['fast', 'reasoning', 'coder'], context: 131072 },
+    ],
+  };
+
+  // OmniRoute: OpenAI-compatible aggregator over hundreds of upstream providers.
+  // The host depends on the deployment, so it is routable only once
+  // OMNIROUTE_BASE_URL is set; its model list is discovered at runtime.
+  config.providers.omniroute = {
+    base_url: env.OMNIROUTE_BASE_URL ?? '',
+    key_env: 'OMNIROUTE_API_KEY',
+    dynamic: true,
+    requires_base_url: true,
+    default_tier: ['fast', 'reasoning', 'coder'],
+    default_context: 131072,
+    limits: {
+      per: 'account',
+      rpm: 120,
+      rpd: 5000,
+    },
+    reset: 'from_headers',
+    role: 'gateway',
+    gateway: true,
+    gateway_kind: 'aggregator',
+    notes:
+      'OmniRoute / OpenAI-compatible aggregator: one key reaches hundreds of upstream models, discovered from GET /models. Set OMNIROUTE_BASE_URL to your gateway endpoint.',
+    models: [],
+  };
+
+  for (const tier of ['fast', 'reasoning', 'coder', 'vision'] as const) {
+    config.tiers[tier] = [...config.tiers[tier], 'freellmapi', 'omniroute'];
   }
 
   cachedConfig = config;
