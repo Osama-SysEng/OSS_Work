@@ -12,6 +12,12 @@ interface FilterResult {
   blocked: Array<{ provider: string; model: string; reason: 'quota' | 'cooldown' | 'conductor'; resetAt: string }>;
 }
 
+/**
+ * A gateway can expose hundreds of models. Routing only needs a short list per
+ * provider, so scoring stays bounded no matter how big the catalog is.
+ */
+const MAX_CANDIDATES_PER_PROVIDER = 6;
+
 interface ModelRegistryEntry {
   id: string;
   provider: string;
@@ -207,6 +213,14 @@ export class ModelRouter {
           chosen.model,
           failure.kind === 'quota' ? failure.resetAt : undefined,
         );
+        // The router drops the whole provider on failure, so the provider-level
+        // cooldown must be set too; otherwise the next turn retries a dead
+        // gateway and waits for the timeout again.
+        await this.ledger.enterCooldown(
+          chosen.provider,
+          undefined,
+          failure.kind === 'quota' ? failure.resetAt : undefined,
+        );
         await this.ledger.recordCall(makeEntry(chosen, null, statusForKind(failure.kind)));
         ordered = ordered.filter((candidate) => candidate.provider !== chosen.provider);
       }
@@ -226,6 +240,17 @@ export class ModelRouter {
     const providerIds = this.config.tiers[params.tier] || [];
     const candidates: RankedCandidate[] = [];
     const blocked: FilterResult['blocked'] = [];
+
+    // Capacity is read once per call. Reading it per provider (and again per
+    // candidate) turned a gateway with hundreds of models into thousands of KV
+    // reads, which is exactly how a greeting ended up waiting minutes.
+    const capacity = await this.ledger.getAvailableCapacity(params.tier, params.estimatedOutputTokens);
+    const capacityByProvider = new Map<string, typeof capacity>();
+    for (const entry of capacity) {
+      const list = capacityByProvider.get(entry.provider) ?? [];
+      list.push(entry);
+      capacityByProvider.set(entry.provider, list);
+    }
 
     for (const providerId of providerIds) {
       // OS_V1 lanes restrict the chain; anything outside the lane is invisible.
@@ -261,9 +286,8 @@ export class ModelRouter {
         }
       }
 
-      // Check quota for every model in this provider
-      const capacity = await this.ledger.getAvailableCapacity(params.tier, params.estimatedOutputTokens);
-      const providerEntries = capacity.filter((entry) => entry.provider === providerId);
+      // Check quota for every model in this provider (already grouped above).
+      const providerEntries = capacityByProvider.get(providerId) ?? [];
       if (providerEntries.length === 0 || providerEntries.every((entry) => entry.inCooldown)) {
         blocked.push({
           provider: providerId,
@@ -276,6 +300,7 @@ export class ModelRouter {
       }
 
       // Check model constraints and per-model capacity
+      let picked = 0;
       for (const model of provider.models) {
         if (!model.tier.includes(params.tier)) continue;
 
@@ -306,6 +331,11 @@ export class ModelRouter {
           health: 0,
           capacity: 0,
         });
+
+        // A gateway can expose hundreds of models; routing only needs a short
+        // list per provider, so scoring stays bounded.
+        picked += 1;
+        if (picked >= MAX_CANDIDATES_PER_PROVIDER) break;
       }
     }
 
@@ -313,6 +343,16 @@ export class ModelRouter {
   }
 
   private async scoreCandidates(candidates: RankedCandidate[], params: RouteParams): Promise<RankedCandidate[]> {
+    // One capacity read for the whole call, plus one health read per provider.
+    // Both used to happen per candidate, which made a gateway with hundreds of
+    // models painfully slow.
+    const capacityData = await this.ledger.getAvailableCapacity(params.tier, params.estimatedOutputTokens);
+    const capacityByModel = new Map<string, number>();
+    for (const entry of capacityData) {
+      capacityByModel.set(`${entry.provider}:${entry.model}`, entry.remainingTokens);
+    }
+    const penaltyByProvider = new Map<string, number>();
+
     const scored = await Promise.all(candidates.map(async (c) => {
       const registryEntry = this.modelRegistry.get(c.model);
       const providerConfig = this.config?.providers[c.provider];
@@ -332,18 +372,20 @@ export class ModelRouter {
       // health when the provider is degraded but still eligible.
       let health = registryEntry.health_score;
       if (this.healthStore) {
-        const assessment = await this.healthStore.assess(c.provider);
-        if (assessment.eligible && assessment.healthPenalty > 0) {
-          health = health * (1 - assessment.healthPenalty);
+        let penalty = penaltyByProvider.get(c.provider);
+        if (penalty === undefined) {
+          const assessment = await this.healthStore.assess(c.provider);
+          penalty = assessment.eligible ? assessment.healthPenalty : 0;
+          penaltyByProvider.set(c.provider, penalty);
         }
+        if (penalty > 0) health = health * (1 - penalty);
       }
 
       // Capacity: normalized remaining quota
-      const capacityData = await this.ledger.getAvailableCapacity(params.tier, params.estimatedOutputTokens);
-      const providerCapacity = capacityData.find(p => p.provider === c.provider && p.model === c.model);
-      const capacity = providerCapacity
-        ? Math.min(1, providerCapacity.remainingTokens / Math.max(1, params.estimatedOutputTokens * 2))
-        : 0;
+      const remaining = capacityByModel.get(`${c.provider}:${c.model}`);
+      const capacity = remaining === undefined
+        ? 0
+        : Math.min(1, remaining / Math.max(1, params.estimatedOutputTokens * 2));
 
       const score = fit * 0.5 + health * 0.3 + capacity * 0.2;
 
@@ -378,7 +420,7 @@ export class ModelRouter {
       const requestBody = this.buildRequest(chosen, params, apiModel);
       const url = this.buildUrl(providerConfig, apiModel, apiKey);
       const headers = this.buildHeaders(providerConfig, apiKey);
-      const timeoutMs = this.config?.router.timeout_ms ?? 30_000;
+      const timeoutMs = params.timeoutMs ?? this.config?.router.timeout_ms ?? 30_000;
 
       const res = await fetch(url, {
         method: 'POST',

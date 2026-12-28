@@ -9,6 +9,19 @@ import { callForAccount } from '../services/account-router';
 
 export const chatRoutes = new Hono<{ Bindings: Env }>();
 
+/** Hard ceiling for one chat turn, so a stalled provider never freezes the UI. */
+const CHAT_DEADLINE_MS = 20_000;
+
+function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('CHAT_DEADLINE')), ms);
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (error) => { clearTimeout(timer); reject(error); },
+    );
+  });
+}
+
 // Legacy chat stream (SSE)
 chatRoutes.post('/chat/stream', async (c) => {
   const env = c.env;
@@ -51,7 +64,7 @@ chatRoutes.post('/chat/stream', async (c) => {
 
       if (taskType === 'chat') {
         try {
-          const result = await callForAccount(env, session.accountId, body.message);
+          const result = await withDeadline(callForAccount(env, session.accountId, body.message), CHAT_DEADLINE_MS);
           const text = String(result.response).trim();
           if (!text) throw new Error('Empty model response');
           await storeMessage(env, session.accountId, sessionId, {
@@ -59,16 +72,37 @@ chatRoutes.post('/chat/stream', async (c) => {
             created_at: new Date().toISOString(),
           });
           sendEvent('delta', { text });
-          sendEvent('done', { state: 'completed', outcome: 'chat_response', session_id: sessionId });
-        } catch {
-          const isArabic = /[\u0600-\u06ff]/u.test(body.message);
-          sendEvent('error', {
-            code: 'MODEL_UNAVAILABLE',
-            message: isArabic
-              ? 'لا يوجد مزود نموذج متصل بعد. اضغط زر «المزودون» أعلى الصفحة وألصق مفتاحك، أو اضبط SENSENOVA_API_KEY على الخادم، ثم أعد المحاولة.'
-              : 'No model provider is connected yet. Open “Providers” at the top of the page and paste your key, or set SENSENOVA_API_KEY on the server, then try again.',
+          sendEvent('done', {
+            state: 'completed',
+            outcome: 'chat_response',
+            session_id: sessionId,
+            provider: result.provider ?? null,
+            model: result.model ?? null,
+            latency_ms: result.usage?.latency_ms ?? null,
           });
-          sendEvent('done', { state: 'failed', outcome: 'provider_unavailable', session_id: sessionId });
+        } catch (error) {
+          const isArabic = /[\u0600-\u06ff]/u.test(body.message);
+          const timedOut = (error as Error)?.message === 'CHAT_DEADLINE';
+          const failed = !timedOut && /failed:/.test(String((error as Error)?.message ?? ''));
+          sendEvent('error', {
+            code: timedOut ? 'MODEL_TIMEOUT' : failed ? 'MODEL_FAILED' : 'MODEL_UNAVAILABLE',
+            message: timedOut
+              ? (isArabic
+                ? 'استغرق المزود وقتاً طويلاً ولم يُكمل الرد. حاول مرة أخرى أو اربط مزوداً أسرع.'
+                : 'The provider took too long and did not finish. Try again or connect a faster provider.')
+              : failed
+                ? (isArabic
+                  ? 'المزود متصل لكنه لم يُكمل الرد الآن. تحقق من اتصالك أو جرّب مزوداً آخر.'
+                  : 'The provider is connected but did not complete the reply. Check your connection or try another provider.')
+                : (isArabic
+                  ? 'لا يوجد مزود نموذج متصل بعد. اضغط زر «المزودون» أعلى الصفحة وألصق مفتاحك، أو اضبط SENSENOVA_API_KEY على الخادم، ثم أعد المحاولة.'
+                  : 'No model provider is connected yet. Open “Providers” at the top of the page and paste your key, or set SENSENOVA_API_KEY on the server, then try again.'),
+          });
+          sendEvent('done', {
+            state: 'failed',
+            outcome: timedOut ? 'provider_timeout' : failed ? 'provider_failed' : 'provider_unavailable',
+            session_id: sessionId,
+          });
         }
       } else {
         // CEO intake: deterministic completeness score against the checklist.
@@ -234,13 +268,37 @@ async function handleChatResponse(c: any, env: Env, session: any, sessionId: str
 
       // Only real provider output counts as a successful chat response.
       let response: string;
+      let callMeta: Record<string, unknown> | null = null;
       try {
-        const result = await callForAccount(env, session.accountId, message);
+        const result = await withDeadline(callForAccount(env, session.accountId, message), CHAT_DEADLINE_MS);
         response = String(result.response).trim();
         if (!response) throw new Error('Empty model response');
-      } catch {
-        sendEvent('error', { code: 'MODEL_UNAVAILABLE', message: generateChatResponse(message) });
-        sendEvent('done', { state: 'failed', outcome: 'provider_unavailable', session_id: sessionId });
+        callMeta = {
+          provider: result.provider ?? null,
+          model: result.model ?? null,
+          latency_ms: result.usage?.latency_ms ?? null,
+        };
+      } catch (error) {
+        const timedOut = (error as Error)?.message === 'CHAT_DEADLINE';
+        const failed = !timedOut && /failed:/.test(String((error as Error)?.message ?? ''));
+        const isArabic = /[\u0600-\u06ff]/u.test(message);
+        sendEvent('error', {
+          code: timedOut ? 'MODEL_TIMEOUT' : failed ? 'MODEL_FAILED' : 'MODEL_UNAVAILABLE',
+          message: timedOut
+            ? (isArabic
+              ? 'استغرق المزود وقتاً طويلاً ولم يُكمل الرد. حاول مرة أخرى أو اربط مزوداً أسرع.'
+              : 'The provider took too long and did not finish. Try again or connect a faster provider.')
+            : failed
+              ? (isArabic
+                ? 'المزود متصل لكنه لم يُكمل الرد الآن. تحقق من اتصالك أو جرّب مزوداً آخر.'
+                : 'The provider is connected but did not complete the reply. Check your connection or try another provider.')
+              : generateChatResponse(message),
+        });
+        sendEvent('done', {
+          state: 'failed',
+          outcome: timedOut ? 'provider_timeout' : failed ? 'provider_failed' : 'provider_unavailable',
+          session_id: sessionId,
+        });
         controller.close();
         return;
       }
@@ -258,7 +316,7 @@ async function handleChatResponse(c: any, env: Env, session: any, sessionId: str
         created_at: new Date().toISOString(),
       });
 
-      sendEvent('done', { state: 'completed', outcome: 'chat_response' });
+      sendEvent('done', { state: 'completed', outcome: 'chat_response', ...(callMeta ?? {}) });
       controller.close();
     },
   });

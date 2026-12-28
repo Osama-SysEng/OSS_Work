@@ -291,52 +291,64 @@ async function streamChat(
   message: string,
   onEvent: (event: string, data: any) => void,
 ): Promise<void> {
-  const response = await authedFetch('/api/v1/chat/stream', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message }),
-  });
+  // A stalled stream must never leave the composer thinking forever.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30_000);
 
-  if (!response.ok) {
-    // Surface the server's own message; "HTTP 500" alone tells the person nothing.
-    let detail = '';
-    try {
-      const body = await response.json();
-      detail = body?.message || body?.error || '';
-    } catch {
-      detail = '';
+  try {
+    const response = await authedFetch('/api/v1/chat/stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message }),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      // Surface the server's own message; "HTTP 500" alone tells the person nothing.
+      let detail = '';
+      try {
+        const body = await response.json();
+        detail = body?.message || body?.error || '';
+      } catch {
+        detail = '';
+      }
+      throw new Error(detail || `HTTP ${response.status}`);
     }
-    throw new Error(detail || `HTTP ${response.status}`);
+    if (!response.body) throw new Error('No response body');
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    const flush = (final = false) => {
+      let index = buffer.indexOf('\n\n');
+      while (index >= 0) {
+        const block = buffer.slice(0, index);
+        buffer = buffer.slice(index + 2);
+        const parsed = parseSseBlock(block);
+        if (parsed) onEvent(parsed.event, parsed.data);
+        index = buffer.indexOf('\n\n');
+      }
+      if (final && buffer.trim()) {
+        const parsed = parseSseBlock(buffer);
+        if (parsed) onEvent(parsed.event, parsed.data);
+        buffer = '';
+      }
+    };
+
+    while (true) {
+      const { done, value: chunk } = await reader.read();
+      buffer += decoder.decode(chunk, { stream: true });
+      flush(false);
+      if (done) break;
+    }
+    flush(true);
+  } catch (error) {
+    if ((error as Error)?.name === 'AbortError') throw new Error('timeout');
+    throw error;
+  } finally {
+    clearTimeout(timer);
   }
-  if (!response.body) throw new Error('No response body');
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-
-  const flush = (final = false) => {
-    let index = buffer.indexOf('\n\n');
-    while (index >= 0) {
-      const block = buffer.slice(0, index);
-      buffer = buffer.slice(index + 2);
-      const parsed = parseSseBlock(block);
-      if (parsed) onEvent(parsed.event, parsed.data);
-      index = buffer.indexOf('\n\n');
-    }
-    if (final && buffer.trim()) {
-      const parsed = parseSseBlock(buffer);
-      if (parsed) onEvent(parsed.event, parsed.data);
-      buffer = '';
-    }
-  };
-
-  while (true) {
-    const { done, value: chunk } = await reader.read();
-    buffer += decoder.decode(chunk, { stream: true });
-    flush(false);
-    if (done) break;
-  }
-  flush(true);
 }
 
 function App() {
@@ -563,7 +575,11 @@ function App() {
       const detail = (error as Error)?.message ?? '';
       const isHttpCode = /^HTTP \d+$/.test(detail);
       const statusCode = isHttpCode ? detail.slice(5) : '';
-      if (detail && !isHttpCode) {
+      if (detail === 'timeout') {
+        say(state.language === 'ar'
+          ? 'تأخر الرد كثيراً فأُلغي الطلب. حاول مرة أخرى أو اربط مزوداً أسرع.'
+          : 'The reply took too long, so the request was cancelled. Try again or connect a faster provider.');
+      } else if (detail && !isHttpCode) {
         say(detail);
       } else {
         say(state.language === 'ar'

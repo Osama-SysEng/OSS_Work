@@ -297,6 +297,8 @@ export interface RouteParams {
    * (chat, work, companies) instead of the whole tier.
    */
   allowedProviders?: string[];
+  /** Per-call provider timeout override (chat is shorter than build work). */
+  timeoutMs?: number;
 }
 
 export interface RankedCandidate {

@@ -20,7 +20,7 @@ export async function loadProvidersConfig(env: Env): Promise<RouterConfig> {
         groq: 6000,
         default: 24000,
       },
-      timeout_ms: 30000,
+      timeout_ms: 12000,
     },
     tiers: {
       fast: ['groq', 'nim', 'cloudflare', 'openrouter_free', 'gemini_flash', 'sensenova', 'deepseek', 'moonshot'],

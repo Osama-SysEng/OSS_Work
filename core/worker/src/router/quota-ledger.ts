@@ -93,8 +93,28 @@ export class QuotaLedger {
       if (!provider) continue;
 
       const models = provider.models.filter(m => m.tier.includes(tier));
+      if (models.length === 0) continue;
+
+      // Account/project usage is shared by every model in the provider, so it is
+      // summed once here. Doing it inside the per-model loop made a gateway with
+      // N models cost N*N KV reads (hundreds of models froze the worker).
+      const aggregate = provider.limits?.per === 'account' || provider.limits?.per === 'project';
+      let sharedUsage: { requests_used: number; tokens_used: number } | undefined;
+      if (aggregate) {
+        const windowStart = this.getCurrentWindowStart(provider.reset ?? 'from_headers');
+        let requestsUsed = 0;
+        let tokensUsed = 0;
+        for (const model of provider.models) {
+          const key = this.ledgerKey(providerId, model.id, windowStart);
+          const usage = await this.env.CACHE_KV.get(key, 'json') as QuotaEntry | null;
+          requestsUsed += usage?.requests_used ?? 0;
+          tokensUsed += usage?.tokens_used ?? 0;
+        }
+        sharedUsage = { requests_used: requestsUsed, tokens_used: tokensUsed };
+      }
+
       for (const model of models) {
-        const capacity = await this.getProviderModelCapacity(providerId, model.id, estimatedTokens);
+        const capacity = await this.getProviderModelCapacity(providerId, model.id, estimatedTokens, sharedUsage);
         if (capacity) {
           results.push(capacity);
         }
@@ -138,7 +158,8 @@ export class QuotaLedger {
   private async getProviderModelCapacity(
     providerId: string,
     modelId: string,
-    estimatedTokens: number
+    estimatedTokens: number,
+    sharedUsage?: { requests_used: number; tokens_used: number }
   ): Promise<ProviderCapacity | null> {
     const config = await this.getConfig();
     const provider = config.providers[providerId];
@@ -164,7 +185,7 @@ export class QuotaLedger {
     // Get current usage from KV
     const resetMode = provider.reset ?? 'from_headers';
     const windowStart = this.getCurrentWindowStart(resetMode);
-    const usage = await this.getUsageFor(providerId, modelId, windowStart);
+    const usage = sharedUsage ?? await this.getUsageFor(providerId, modelId, windowStart);
 
     let remainingRequests = 0;
     let remainingTokens = 0;

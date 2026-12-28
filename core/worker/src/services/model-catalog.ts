@@ -12,7 +12,10 @@ import type { ModelConfig, ProviderConfig, RouterConfig } from '../types';
  */
 
 const CACHE_TTL_SECONDS = 60 * 60 * 6;
-const MAX_MODELS = 400;
+/** A failed discovery is remembered briefly so it never stalls every chat turn. */
+const NEGATIVE_TTL_SECONDS = 60 * 3;
+const MAX_MODELS = 40;
+const DISCOVERY_TIMEOUT_MS = 2000;
 const NON_CHAT = /(embed|whisper|tts|speech|audio|dall-e|image|flux|sdxl|rerank|moderation)/i;
 
 function mapModels(provider: ProviderConfig, ids: string[]): ModelConfig[] {
@@ -43,7 +46,16 @@ export async function discoverGatewayModels(
 
   const cacheKey = `catalog:${providerId}`;
   try {
-    const cached = await env.CACHE_KV.get(cacheKey, 'json') as { fetched_at?: string; ids?: string[] } | null;
+    const cached = await env.CACHE_KV.get(cacheKey, 'json') as
+      | { fetched_at?: string; ids?: string[]; failed_at?: string }
+      | null;
+
+    // A recent failure is remembered: the provider keeps its static list and
+    // the next chat turn does not pay for another dead gateway.
+    if (cached?.failed_at && Date.now() - Date.parse(cached.failed_at) < NEGATIVE_TTL_SECONDS * 1000) {
+      return provider.models;
+    }
+
     const fresh = cached?.fetched_at && Date.now() - Date.parse(cached.fetched_at) < CACHE_TTL_SECONDS * 1000;
     if (fresh && cached?.ids?.length) {
       return mapModels(provider, cached.ids);
@@ -51,7 +63,7 @@ export async function discoverGatewayModels(
 
     const response = await fetch(`${base}/models`, {
       headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
@@ -69,6 +81,15 @@ export async function discoverGatewayModels(
     return mapModels(provider, ids);
   } catch (error) {
     console.error(`[catalog] ${providerId}: model discovery failed, keeping the static list`, error);
+    try {
+      await env.CACHE_KV.put(
+        cacheKey,
+        JSON.stringify({ failed_at: new Date().toISOString() }),
+        { expirationTtl: NEGATIVE_TTL_SECONDS },
+      );
+    } catch {
+      // Negative caching is best effort; the static list is already the fallback.
+    }
     return provider.models;
   }
 }
