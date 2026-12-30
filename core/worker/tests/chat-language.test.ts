@@ -46,7 +46,7 @@ describe('Unicode chat transport (mocked provider, not live model verification)'
     expect(response.status).toBe(200);
     expect(response.headers.get('Content-Type')).toContain('charset=utf-8');
     const stream = await response.text();
-    expect(callForAccount).toHaveBeenCalledWith(expect.anything(), 'acc_test', message);
+    expect(callForAccount).toHaveBeenCalledWith(expect.anything(), 'acc_test', message, 'ar', 'chat', expect.any(Function));
     expect(stream).toContain(JSON.stringify({ text: reply }));
     expect(stream).not.toContain('event: error');
     expect(entries.get('messages:acc_test:conversation')).toEqual(expect.arrayContaining([

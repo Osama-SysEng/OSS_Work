@@ -51,6 +51,7 @@ export async function callForAccount(
   message: string,
   language: 'ar' | 'en' = 'ar',
   lane: OsLane = 'chat',
+  onDelta?: (text: string) => void,
 ): Promise<ModelCallResult> {
   const router = await createAccountRouter(env, accountId, true);
   const laneConfig = OS_V1_LANES[lane];
@@ -70,10 +71,11 @@ export async function callForAccount(
     allowedProviders: laneConfig.providers,
     // A greeting should fail fast; build work can afford a longer wait.
     timeoutMs: lane === 'chat' ? 8000 : 15000,
+    stream: Boolean(onDelta),
     messages: [
       { role: 'system', content: 'You are OSS Work, a helpful AI assistant and software engineering agent. Respond naturally in the language of the latest user message, in any language you support, unless the user explicitly requests another language. Preserve Unicode and code accurately. Never claim to have executed tools, built projects or deployed software without actual evidence.' },
       { role: 'user', content: message },
     ],
   };
-  return router.routeCall(params);
+  return router.routeCall(params, onDelta);
 }

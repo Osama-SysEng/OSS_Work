@@ -22,6 +22,7 @@ interface ChatState {
   status: 'idle' | 'think' | 'build' | 'err';
   busy: boolean;
   addMessage: (message: Message) => void;
+  updateMessage: (id: string, text: string) => void;
   clearMessages: () => void;
   setBusy: (busy: boolean) => void;
   setStatus: (status: ChatState['status']) => void;
@@ -36,6 +37,9 @@ const useChatStore = create<ChatState>((set) => ({
   status: 'idle',
   busy: false,
   addMessage: (message) => set((state) => ({ messages: [...state.messages, message] })),
+  updateMessage: (id, text) => set((state) => ({
+    messages: state.messages.map((message) => (message.id === id ? { ...message, text } : message)),
+  })),
   clearMessages: () => set({ messages: [] }),
   setBusy: (busy) => set({ busy }),
   setStatus: (status) => set({ status }),
@@ -289,6 +293,7 @@ function parseSseBlock(block: string): { event: string; data: any } | null {
 
 async function streamChat(
   message: string,
+  conversationId: string,
   onEvent: (event: string, data: any) => void,
 ): Promise<void> {
   // A stalled stream must never leave the composer thinking forever.
@@ -299,7 +304,7 @@ async function streamChat(
     const response = await authedFetch('/api/v1/chat/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message }),
+      body: JSON.stringify({ message, session_id: conversationId }),
       signal: controller.signal,
     });
 
@@ -356,6 +361,16 @@ function App() {
   const [text, setText] = React.useState('');
   const [sse, setSse] = React.useState<EventSource | null>(null);
   const chatEndRef = React.useRef<HTMLDivElement>(null);
+  // The conversation survives a reload: the id is kept locally and the worker
+  // stores the turns under it in KV.
+  const [conversationId, setConversationId] = React.useState<string>(() => {
+    const stored = localStorage.getItem('osw_conversation');
+    if (stored) return stored;
+    const fresh = crypto.randomUUID();
+    localStorage.setItem('osw_conversation', fresh);
+    return fresh;
+  });
+  const [query, setQuery] = React.useState('');
 
   const [originMessage, setOriginMessage] = React.useState('');
   const [questions, setQuestions] = React.useState<IntakeQuestion[]>([]);
@@ -476,6 +491,33 @@ function App() {
     void loadProjects();
   }, [loadProjects]);
 
+  // Restore the last turns of this conversation after a reload.
+  React.useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const response = await authedFetch(`/api/v1/chat/history/${conversationId}`);
+        if (!response.ok) return;
+        const data = await response.json();
+        const list = (data.messages ?? []) as Array<{ id?: string; role?: string; text?: string }>;
+        if (cancelled || list.length === 0) return;
+        if (useChatStore.getState().messages.length > 0) return;
+        for (const item of list) {
+          if ((item.role === 'user' || item.role === 'assistant') && item.text) {
+            useChatStore.getState().addMessage({
+              id: item.id ?? crypto.randomUUID(),
+              role: item.role,
+              text: item.text,
+            });
+          }
+        }
+      } catch {
+        // History is a convenience; the chat works without it.
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [conversationId]);
+
   const openProject = async (id: string) => {
     try {
       const response = await authedFetch(`/api/v1/projects/${id}/plan`);
@@ -561,15 +603,26 @@ function App() {
 
     try {
       let assistantText = '';
+      let assistantId: string | null = null;
+      // Deltas are rendered as they arrive, so the reply grows instead of
+      // appearing all at once when the provider finishes.
+      const render = () => {
+        if (!assistantId) {
+          assistantId = crypto.randomUUID();
+          state.addMessage({ id: assistantId, role: 'assistant', text: assistantText });
+        } else {
+          state.updateMessage(assistantId, assistantText);
+        }
+      };
 
-      await streamChat(value, (event, data) => {
-        if (event === 'delta' && data.text) assistantText += data.text;
-        if (event === 'error') assistantText = data.message || 'The AI provider is unavailable.';
+      await streamChat(value, conversationId, (event, data) => {
+        if (event === 'delta' && data.text) { assistantText += data.text; render(); }
+        if (event === 'error') { assistantText = data.message || 'The AI provider is unavailable.'; render(); }
         if (event === 'status' && data.stage) state.setStatus('think');
         if (event === 'done') void handleDone(data);
       });
 
-      if (assistantText) say(assistantText);
+      if (!assistantId && assistantText) render();
     } catch (error) {
       state.setStatus('err');
       const detail = (error as Error)?.message ?? '';
@@ -854,10 +907,13 @@ function App() {
           setGateOpen(false);
           setProjectId('');
           setAssumptions([]);
+          const fresh = crypto.randomUUID();
+          localStorage.setItem('osw_conversation', fresh);
+          setConversationId(fresh);
         }}>
           <Plus size={18} /> {t('newChat')} <kbd>⌘ K</kbd>
         </button>
-        <input className="search" placeholder={t('search')} />
+        <input className="search" placeholder={t('search')} value={query} onChange={(event) => setQuery(event.target.value)} />
         <div className="pipeline" aria-label={t('pipeline')}>
           <small>{t('pipeline')}</small>
           <ol>
@@ -873,7 +929,15 @@ function App() {
           {projects.length === 0 && (
             <div className="history-item"><MessageSquare size={16} /> {t('noProjects')}</div>
           )}
-          {projects.slice(0, 6).map((project) => (
+          {projects
+            .filter((project) => {
+              const needle = query.trim().toLowerCase();
+              return !needle
+                || project.id.toLowerCase().includes(needle)
+                || project.type.toLowerCase().includes(needle);
+            })
+            .slice(0, 8)
+            .map((project) => (
             <button
               key={project.id}
               className={`history-item project-item ${project.id === projectId ? 'active' : ''}`}

@@ -64,14 +64,22 @@ chatRoutes.post('/chat/stream', async (c) => {
 
       if (taskType === 'chat') {
         try {
-          const result = await withDeadline(callForAccount(env, session.accountId, body.message), CHAT_DEADLINE_MS);
+          let streamed = false;
+          const result = await withDeadline(
+            callForAccount(env, session.accountId, body.message, 'ar', 'chat', (delta) => {
+              if (!delta) return;
+              streamed = true;
+              sendEvent('delta', { text: delta });
+            }),
+            CHAT_DEADLINE_MS,
+          );
           const text = String(result.response).trim();
           if (!text) throw new Error('Empty model response');
           await storeMessage(env, session.accountId, sessionId, {
             id: uuidv4(), session_id: sessionId, role: 'assistant', text,
             created_at: new Date().toISOString(),
           });
-          sendEvent('delta', { text });
+          if (!streamed) sendEvent('delta', { text });
           sendEvent('done', {
             state: 'completed',
             outcome: 'chat_response',
@@ -269,8 +277,16 @@ async function handleChatResponse(c: any, env: Env, session: any, sessionId: str
       // Only real provider output counts as a successful chat response.
       let response: string;
       let callMeta: Record<string, unknown> | null = null;
+      let streamed = false;
       try {
-        const result = await withDeadline(callForAccount(env, session.accountId, message), CHAT_DEADLINE_MS);
+        const result = await withDeadline(
+          callForAccount(env, session.accountId, message, 'ar', 'chat', (delta) => {
+            if (!delta) return;
+            streamed = true;
+            sendEvent('delta', { text: delta });
+          }),
+          CHAT_DEADLINE_MS,
+        );
         response = String(result.response).trim();
         if (!response) throw new Error('Empty model response');
         callMeta = {
@@ -303,8 +319,8 @@ async function handleChatResponse(c: any, env: Env, session: any, sessionId: str
         return;
       }
 
-      // Stream response
-      sendEvent('delta', { text: response });
+      // Stream response (deltas already sent when the provider streams)
+      if (!streamed) sendEvent('delta', { text: response });
 
       // Store assistant message
       const assistantMessageId = uuidv4();

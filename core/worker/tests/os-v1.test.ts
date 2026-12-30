@@ -100,8 +100,7 @@ describe('gateway model discovery', () => {
   });
 });
 
-describe('lane routing', () => {
-  it('only calls providers inside the allowed chain', async () => {
+describe('lane routing', () => {  it('only calls providers inside the allowed chain', async () => {
     const fetchMock = gatewayReply('ok');
     const env = makeEnv({ DEEPSEEK_API_KEY: 'ds-key', GROQ_API_KEY: 'groq-key' });
     const config = await loadProvidersConfig(env);
@@ -127,5 +126,52 @@ describe('lane routing', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url] = fetchMock.mock.calls[0] as unknown as [string];
     expect(url).toBe('https://api.deepseek.com/v1/chat/completions');
+  });
+});
+
+describe('token streaming', () => {
+  it('forwards provider deltas and returns the full text', async () => {
+    const encoder = new TextEncoder();
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"مرح"}}]}\n\n'));
+        controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"باً"}}]}\n\n'));
+        controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+        controller.close();
+      },
+    });
+    const fetchMock = vi.fn(async () => new Response(body, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const env = makeEnv({ DEEPSEEK_API_KEY: 'ds-key' });
+    const config = await loadProvidersConfig(env);
+    const router = new ModelRouter(env, config, new QuotaLedger(env, 'acc_stream', config));
+
+    const deltas: string[] = [];
+    const result = await router.routeCall({
+      tier: 'coder',
+      taskType: 'chat',
+      difficulty: 'small',
+      contextTokens: 5,
+      outputFormat: 'text',
+      modality: 'text',
+      latencyNeed: 'medium',
+      riskTier: 'R2',
+      confidentiality: false,
+      language: 'ar',
+      estimatedOutputTokens: 100,
+      allowedProviders: ['deepseek'],
+      stream: true,
+      messages: [{ role: 'user', content: 'مرحبا' }],
+    }, (text) => deltas.push(text));
+
+    expect(deltas).toEqual(['مرح', 'باً']);
+    expect(result.response).toBe('مرحباً');
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body)).stream).toBe(true);
   });
 });

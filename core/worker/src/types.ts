@@ -299,6 +299,8 @@ export interface RouteParams {
   allowedProviders?: string[];
   /** Per-call provider timeout override (chat is shorter than build work). */
   timeoutMs?: number;
+  /** Ask OpenAI-compatible providers to stream tokens (default true when a delta sink is given). */
+  stream?: boolean;
 }
 
 export interface RankedCandidate {

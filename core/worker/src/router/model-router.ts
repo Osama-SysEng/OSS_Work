@@ -92,7 +92,7 @@ export class ModelRouter {
     }
   }
 
-  async routeCall(params: RouteParams): Promise<ModelCallResult> {
+  async routeCall(params: RouteParams, onDelta?: (text: string) => void): Promise<ModelCallResult> {
     const filtered = await this.filterCandidates(params);
     let candidates = filtered.candidates;
     const blocked = filtered.blocked;
@@ -186,8 +186,12 @@ export class ModelRouter {
         ordered = ordered.filter((candidate) => candidate.provider !== chosen.provider);
         continue;
       }
+      let streamed = false;
+      const emit = onDelta
+        ? (text: string) => { streamed = true; onDelta(text); }
+        : undefined;
       try {
-        const result = await this.callModel(chosen, params, apiKey);
+        const result = await this.callModel(chosen, params, apiKey, emit);
         const callId = crypto.randomUUID();
         this.callHistory.set(callId, {
           ranked: scored,
@@ -202,6 +206,10 @@ export class ModelRouter {
           ? error
           : classifyProviderError({ provider: chosen.provider, model: chosen.model, cause: error });
         lastError = failure;
+
+        // Once text has been streamed to the caller, failing over would repeat
+        // it; stop here and report the failure instead.
+        if (streamed) throw failure;
 
         if (failure.kind === 'auth' || failure.kind === 'rejected') {
           await this.ledger.recordCall(makeEntry(chosen, null, statusForKind(failure.kind)));
@@ -396,7 +404,12 @@ export class ModelRouter {
     return scored.sort((a, b) => b.score - a.score);
   }
 
-  private async callModel(chosen: RankedCandidate, params: RouteParams, providedKey?: string): Promise<ModelCallResult> {
+  private async callModel(
+    chosen: RankedCandidate,
+    params: RouteParams,
+    providedKey?: string,
+    onDelta?: (text: string) => void,
+  ): Promise<ModelCallResult> {
     const providerConfig = this.config?.providers[chosen.provider];
     if (!providerConfig) throw new Error(`Provider ${chosen.provider} not found`);
 
@@ -422,6 +435,18 @@ export class ModelRouter {
       const headers = this.buildHeaders(providerConfig, apiKey);
       const timeoutMs = params.timeoutMs ?? this.config?.router.timeout_ms ?? 30_000;
 
+      // OpenAI-compatible providers can stream tokens; Gemini and Workers AI
+      // keep their non-streaming shape. A provider that ignores `stream` still
+      // works: the response content-type decides how the body is read.
+      const wantsStream = Boolean(onDelta)
+        && params.stream !== false
+        && !providerConfig.base_url.includes('generativelanguage')
+        && !providerConfig.base_url.includes('cloudflare');
+      if (wantsStream) {
+        requestBody.stream = true;
+        if (providerConfig.gateway) requestBody.stream_options = { include_usage: true };
+      }
+
       const res = await fetch(url, {
         method: 'POST',
         headers,
@@ -439,10 +464,19 @@ export class ModelRouter {
         });
       }
 
-      const data = await res.json() as any;
-      response = this.parseResponse(providerConfig, data);
-      tokensIn = data.usage?.prompt_tokens || this.estimateTokens(JSON.stringify(requestBody));
-      tokensOut = data.usage?.completion_tokens || this.estimateTokens(JSON.stringify(response));
+      const contentType = res.headers.get('content-type') ?? '';
+      if (wantsStream && contentType.includes('text/event-stream') && res.body) {
+        const streamed = await this.readStream(res.body, onDelta!);
+        if (!streamed.text.trim()) throw new Error('Empty streamed response');
+        response = streamed.text;
+        tokensIn = streamed.usage?.prompt_tokens || this.estimateTokens(JSON.stringify(requestBody));
+        tokensOut = streamed.usage?.completion_tokens || this.estimateTokens(streamed.text);
+      } else {
+        const data = await res.json() as any;
+        response = this.parseResponse(providerConfig, data);
+        tokensIn = data.usage?.prompt_tokens || this.estimateTokens(JSON.stringify(requestBody));
+        tokensOut = data.usage?.completion_tokens || this.estimateTokens(JSON.stringify(response));
+      }
     } catch (error) {
       // Update health score. Cooldown/ledger recording belongs to routeCall,
       // which owns the failover decision and needs the classified error.
@@ -472,6 +506,56 @@ export class ModelRouter {
       response,
       usage: { tokens_in: tokensIn, tokens_out: tokensOut, latency_ms: latencyMs },
     };
+  }
+
+  /** Reads an OpenAI-style SSE stream, forwarding text deltas as they arrive. */
+  private async readStream(
+    body: ReadableStream<Uint8Array>,
+    onDelta: (text: string) => void,
+  ): Promise<{ text: string; usage: { prompt_tokens?: number; completion_tokens?: number } | null }> {
+    const reader = body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let text = '';
+    let usage: { prompt_tokens?: number; completion_tokens?: number } | null = null;
+
+    const handleLine = (line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) return;
+      const payload = trimmed.slice(5).trim();
+      if (!payload || payload === '[DONE]') return;
+
+      let parsed: any;
+      try {
+        parsed = JSON.parse(payload);
+      } catch {
+        return;
+      }
+      if (parsed?.error) throw new Error(String(parsed.error?.message ?? 'stream error'));
+      if (parsed?.usage) usage = parsed.usage;
+
+      const delta = parsed?.choices?.[0]?.delta?.content ?? parsed?.choices?.[0]?.message?.content;
+      if (typeof delta === 'string' && delta.length > 0) {
+        text += delta;
+        onDelta(delta);
+      }
+    };
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let index = buffer.indexOf('\n');
+      while (index >= 0) {
+        handleLine(buffer.slice(0, index));
+        buffer = buffer.slice(index + 1);
+        index = buffer.indexOf('\n');
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) handleLine(buffer);
+
+    return { text, usage };
   }
 
   private getApiKey(keyEnv?: string): string | undefined {
