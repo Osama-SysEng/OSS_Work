@@ -496,7 +496,7 @@ function App() {
     let cancelled = false;
     void (async () => {
       try {
-        const response = await authedFetch(`/api/v1/chat/history/${conversationId}`);
+        const response = await authedFetch(`/api/v1/history/${conversationId}`);
         if (!response.ok) return;
         const data = await response.json();
         const list = (data.messages ?? []) as Array<{ id?: string; role?: string; text?: string }>;
