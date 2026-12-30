@@ -141,28 +141,67 @@ OSS_Work/
 ## 🚀 Quick Start
 
 ```bash
-# Installation
 git clone https://github.com/Osama-SysEng/OSS_Work.git
 cd OSS_Work
 
-# Development
+# 1. Worker + API
+cd core/worker
 npm install
-npm run typecheck     # TypeScript check - ✅ passes
-npm test              # Run tests - 293 passed ✅
-npm run verify-runner  # Security scan - ✅ clean
+copy .dev.vars.example .dev.vars          # then set VAULT_KEY (required to store provider keys)
+npx wrangler d1 migrations apply oss-work-db --local --persist-to ../../.local-state
+npm run dev -- --port 8787 --persist-to ../../.local-state
 
-# Development server
-npm run dev           # Start development server
+# 2. Web app (built into apps/web/dist, served by the Worker)
+cd ../../apps/web
+npm install
+npm run build
+```
+
+Open <http://127.0.0.1:8787/>.
+
+> After rebuilding the web app, restart `wrangler dev` so it reloads the asset manifest.
+
+### Connect a model provider (OS_V1)
+
+Open **Providers** in the top bar and paste a key. `VAULT_KEY` must be set in `.dev.vars`; without it the vault refuses every key and the paste fields stay disabled.
+
+Every provider lives under one name, **OS_V1**, with three lanes:
+
+| Lane | Used for | Chain starts with |
+| --- | --- | --- |
+| Chat | greetings and questions | FreeLLMAPI, OmniRoute |
+| Work | building and changing code | OmniRoute, FreeLLMAPI |
+| Companies | sites, tools and platform work | OmniRoute, FreeLLMAPI |
+
+Gateways reach hundreds of upstream models: their list is read from `GET {base_url}/models` and cached for six hours.
+
+```bash
+# Gateways (optional)
+FREELLMAPI_BASE_URL=http://127.0.0.1:31415/v1
+OMNIROUTE_BASE_URL=https://your-gateway.example/v1
+# or individual providers
+SENSENOVA_API_KEY=...   DEEPSEEK_API_KEY=...   MOONSHOT_API_KEY=...   GEMINI_API_KEY=...
 ```
 
 ### Available Scripts
 
-| Script | Description |
-| ------ | --------- |
-| `npm run typecheck` | TypeScript compilation check |
-| `npm test` | Run all 293 tests |
-| `npm run verify-runner.mjs` | Security scan |
-| `npm run build` | Build production bundle |
+| Command | Where | Description |
+| --- | --- | --- |
+| `npm test` | core/worker | Worker tests (84) |
+| `npm run typecheck` | core/worker | TypeScript check |
+| `npm run dev -- --port 8787` | core/worker | Local Worker + API + web app |
+| `npm run build` | apps/web | Build the web app into `dist/` |
+
+### Production
+
+`wrangler.toml` ships placeholder D1 and KV ids (`xxx`). Create the resources, replace the ids, apply migrations remotely and set the secrets before deploying:
+
+```bash
+npx wrangler d1 migrations apply oss-work-db --remote
+npx wrangler secret put VAULT_KEY
+npx wrangler secret put JWT_SECRET
+npx wrangler deploy
+```
 
 ---
 
